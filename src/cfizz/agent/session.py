@@ -137,11 +137,17 @@ class FigureSession:
                 "parent_version_id": revision.parent_version_id,
                 "created_at": revision.created_at,
                 "summary": revision.summary,
+                "summary_i18n": {"zh-CN": revision.summary, "en": self._english_summary(revision)},
                 "impact": revision.impact,
                 "current": index == self._cursor,
             }
             for index, revision in enumerate(self._revisions)
         ]
+
+    @staticmethod
+    def _english_summary(revision):
+        from .localization import revision_summary
+        return revision_summary(revision, "en")
 
     def to_dict(self) -> Dict[str, Any]:
         return {

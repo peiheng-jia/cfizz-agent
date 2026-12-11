@@ -11,6 +11,8 @@ Real implementations:
 - plot_multi_tad_boundary_pileup() -> cfizz/viz/pileup.py
 """
 
+from cfizz.viz.render_options import save_rendered_figure
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize, LogNorm
@@ -101,8 +103,14 @@ def plot_insulation_track(
         strength_col = f'boundary_strength_{window_size}'
         is_boundary_col = f'is_boundary_{window_size}'
         
-        if is_boundary_col in region_data.columns:
-            boundaries = region_data[region_data[is_boundary_col]]
+        # read_insulation_scores() normalizes the chosen window to the
+        # generic is_boundary column; callers with raw cooltools tables keep
+        # the suffixed column.  Both forms must display the same markers.
+        active_boundary_col = is_boundary_col if is_boundary_col in region_data.columns else (
+            'is_boundary' if 'is_boundary' in region_data.columns else None
+        )
+        if active_boundary_col is not None:
+            boundaries = region_data[region_data[active_boundary_col].fillna(False).astype(bool)]
             ax.scatter(
                 (boundaries['start'] + boundaries['end']) / 2 / 1e6,
                 boundaries['insulation_score'],
@@ -127,7 +135,7 @@ def plot_insulation_track(
     plt.tight_layout()
     
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig
 
@@ -224,7 +232,7 @@ def plot_tad_heatmap_with_boundaries(
     plt.tight_layout()
     
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig
 
@@ -305,3 +313,53 @@ def create_tad_summary(
     
     summary.append("=" * 60)
     return "\n".join(summary)
+
+
+def close_figure(fig):
+    import matplotlib.pyplot as plt
+    plt.close(fig)
+
+
+def plot_hic_with_insulation(
+    matrix, insulation, *, companion_path, chrom, start, end, resolution,
+    window_size, cmap="Reds", boundary_color="#d62728", color="#1f77b4",
+):
+    """Draw aligned Hi-C/TAD and insulation panels."""
+    import numpy as np
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import Normalize
+    from cfizz.api.integrated.heatmap_tracks import (
+        _plot_rotated_heatmap, _plot_tad_boundaries_on_heatmap,
+    )
+
+    fig, (ax_hic, ax_score) = plt.subplots(
+        2, 1, figsize=(8, 6), gridspec_kw={"height_ratios": [3, 1]},
+    )
+    values = matrix[np.isfinite(matrix) & (matrix > 0)]
+    vmax = float(np.percentile(values, 95)) if values.size else 1.0
+    _plot_rotated_heatmap(
+        ax_hic, matrix, start, end, resolution,
+        norm=Normalize(vmin=0, vmax=vmax),
+        cmap=cmap, vmin=0, vmax=vmax, flip_vertical=False, triangle_ratio=1.0,
+    )
+    _plot_tad_boundaries_on_heatmap(
+        ax=ax_hic, insulation_path=companion_path, window_size=window_size,
+        matrix_start=start, matrix_end=end, resolution=resolution,
+        matrix_shape=matrix.shape, chrom=chrom,
+    )
+    ax_hic.set_axis_off()
+    positions = (insulation["start"].to_numpy() + insulation["end"].to_numpy()) / 2 / 1e6
+    scores = insulation["insulation_score"].to_numpy(dtype=float)
+    valid = np.isfinite(scores)
+    ax_score.plot(positions[valid], scores[valid], color=color, linewidth=1.2)
+    ax_score.fill_between(positions[valid], scores[valid], 0, color=color, alpha=0.2)
+    boundary_col = "is_boundary" if "is_boundary" in insulation.columns else f"is_boundary_{window_size}"
+    if boundary_col in insulation.columns:
+        marked = insulation[boundary_col].fillna(False).astype(bool).to_numpy() & valid
+        ax_score.scatter(positions[marked], scores[marked], color=boundary_color, marker="|", s=45, zorder=3)
+    ax_score.set_xlim(start / 1e6, end / 1e6)
+    ax_score.set_xlabel(f"{chrom} position (Mb)")
+    ax_score.set_ylabel("Insulation score")
+    ax_score.grid(True, alpha=0.25)
+    fig.tight_layout()
+    return fig

@@ -232,3 +232,60 @@ def plot_hic_tad_square(
         figsize=(plot_size, plot_size), dpi=dpi,
     )
     _save_cfizz_figure(fig, output, dpi, formats)
+
+
+def plot_hic_insulation(
+    *, source_path: str, companion_path: str, chrom: str, start: int, end: int,
+    resolution: int, balance: bool, output: str, dpi: int = 300,
+    window_size: int = 100_000, cmap: str = "Reds",
+    boundary_color: str = "#d62728", color: str = "#1f77b4",
+    formats: Sequence[str] = ("png", "svg", "pdf"), **_: object,
+) -> None:
+    """Render a Hi-C/TAD-boundary panel with an aligned insulation score track."""
+    from cfizz.io.insulation import read_insulation_scores
+    from cfizz.viz.tad import plot_hic_with_insulation
+
+    matrix = _read_matrix(source_path, chrom, start, end, resolution, balance)
+    insulation = read_insulation_scores(
+        companion_path, windows=window_size, chrom=chrom, start=start, end=end,
+    )
+    if insulation is None or insulation.empty:
+        raise ValueError(f"No insulation data found for {chrom}:{start}-{end} at window {window_size}.")
+    fig = plot_hic_with_insulation(
+        matrix, insulation, companion_path=companion_path, chrom=chrom,
+        start=start, end=end, resolution=resolution, window_size=window_size,
+        cmap=cmap, boundary_color=boundary_color, color=color,
+    )
+    _save_cfizz_figure(fig, output, dpi, formats)
+    from cfizz.viz.tad import close_figure
+    close_figure(fig)
+
+
+def generate_multi_compartment_from_mcool(
+    *, mcool_paths: Sequence[str], eig_tsv_paths: Sequence[str],
+    sample_names: Sequence[str], chrom: str, resolution: int,
+    start_pos: int, end_pos: int, output_dir: str,
+    group_name: str, balance: bool = True,
+):
+    """Compute cached O/E per sample before the existing multi-sample renderer."""
+    from cfizz.analyze.oe import get_npy_cache_path, load_or_compute_oe_matrix
+    from cfizz.api.workflows import generate_multi_compartment
+
+    if not (len(mcool_paths) == len(eig_tsv_paths) == len(sample_names)) or len(mcool_paths) < 2:
+        raise ValueError("多样本 Compartment 需要每个 Hi-C 样本对应一个 E1 文件。")
+    cache_dir = Path(output_dir) / ".compartment_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    oe_paths = []
+    for mcool_path, sample_name in zip(mcool_paths, sample_names):
+        load_or_compute_oe_matrix(
+            mcool_path=mcool_path, chrom=chrom, resolution=resolution,
+            output_dir=str(cache_dir), sample_name=sample_name,
+            balance=balance, force_recompute=False,
+        )
+        oe_paths.append(get_npy_cache_path(str(cache_dir), sample_name, chrom, resolution))
+    return generate_multi_compartment(
+        eig_tsv_paths=list(eig_tsv_paths), oe_npy_paths=oe_paths,
+        output_dir=output_dir, sample_names=list(sample_names),
+        chrom=chrom, resolution=resolution, start_pos=start_pos,
+        end_pos=end_pos, group_name=group_name,
+    )

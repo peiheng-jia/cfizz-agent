@@ -53,17 +53,20 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["id"] for item in catalog["providers"]], ["local", "openai", "deepseek"])
         self.assertTrue(catalog["providers"][0]["available"])
         figure_types = (await self.client.get("/api/figure-types")).json()["figure_types"]
-        self.assertGreaterEqual(len([item for item in figure_types if item["ready"]]), 26)
+        self.assertEqual(len([item for item in figure_types if item["ready"]]), 17)
+        english_types = (await self.client.get("/api/figure-types?language=en")).json()["figure_types"]
+        self.assertEqual(len(english_types), len(figure_types))
+        self.assertEqual(next(item for item in english_types if item["id"] == "hic_triangle")["label"], "Triangular Hi-C heatmap")
+        self.assertNotIn("三角", next(item for item in english_types if item["id"] == "hic_triangle")["description"])
         self.assertNotIn("distance_decay", [item["id"] for item in figure_types])
         self.assertIn("compartment", [item["id"] for item in figure_types if item["ready"]])
-        self.assertIn("tad_boundary_pileup", [item["id"] for item in figure_types if item["selection_mode"] == "conversation"])
         self.assertTrue(
             {"hic_oe", "compartment_eigenvector", "tad_insulation_track", "tad_boundary_square"}
             .isdisjoint({item["id"] for item in figure_types})
         )
         self.assertEqual(
             {item["category"] for item in figure_types},
-            {"basic_hic", "comparison", "compartment", "tad", "loop", "pileup", "tracks", "differential"},
+            {"basic_hic", "comparison", "compartment", "tad", "loop", "tracks", "differential"},
         )
         response = await self.client.get("/")
         self.assertEqual(response.status_code, 200, response.text)
@@ -109,7 +112,7 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('data-i18n="regionSettingsStep"', response.text)
         self.assertIn('id="apiDialog"', response.text)
         self.assertIn('id="figureTypeDialog"', response.text)
-        self.assertIn('id="openDataDialog"', response.text)
+        self.assertNotIn('id="openDataDialog"', response.text)
         self.assertIn('id="openApiDialog"', response.text)
         self.assertIn('id="openFigureTypeDialog"', response.text)
         self.assertIn('id="figureTypeChoices"', response.text)
@@ -164,8 +167,8 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("种可直接生成", script.text)
         self.assertNotIn("当前图不需要", script.text)
         self.assertIn("cancelDatasetRegionPreview();\n  openDialog('dataDialog'", script.text)
-        self.assertIn("$('openContextDataDialog').addEventListener('click', openDataManagementDialog)", script.text)
-        self.assertIn("function updateDatasetWorkspaceSummary", script.text)
+        self.assertIn("openContextDataDialog", script.text)
+        self.assertIn('id="openContextDataDialog"', response.text)
         self.assertNotIn("if (!options.refresh) closeDialog('dataDialog')", script.text)
         self.assertIn("const managingData = Boolean($('dataDialog')?.open)", script.text)
         self.assertIn("function syncFigureTypeTrigger", script.text)
@@ -333,6 +336,20 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             "path": str(table), "label": "sample_insulation",
         })
         service.create("tad_window_columns", spec)
+        self.assertIsNone(agent_web._insulation_window_intent(
+            service, spec,
+            "使用 10 kb Hi-C 和 insulation 文件绘制 chr2:100000000-101000000 的 TAD 边界图",
+        ))
+
+        # A sampled chromosome list cannot establish that chr2 is absent.
+        with table.open("a", encoding="utf-8") as handle:
+            handle.write("chr1\t0\t10000\t0\tFalse\t0\tFalse\t0\tFalse\n" * 10_001)
+            handle.write("chr2\t0\t10000\t0\tFalse\t0\tFalse\t0\tFalse\n")
+        planning = agent_web._planning_spec_with_insulation_windows(
+            service, spec, "绘制 chr2:0-10000 的 TAD 图"
+        )
+        self.assertEqual(planning["_source_inspections"]["sample_insulation"]["inspection_level"], "sampled")
+        self.assertTrue(planning["_source_inspections"]["sample_insulation"]["requested_chromosome_present"])
 
         catalog = await self.client.get("/api/sessions/tad_window_columns/parameters")
         self.assertEqual(catalog.status_code, 200, catalog.text)
@@ -536,6 +553,18 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("尚无该版本成功保存的 PNG", intent["reply"])
         self.assertIn("E1 文件分辨率与矩阵不一致", intent["reply"])
 
+        with patch.object(service.jobs, "latest_for_session", return_value=failed_job):
+            english = await self.client.post("/api/sessions/render_diagnostic/chat", json={
+                "message": "Did you draw the wrong figure?", "language": "en", "render": False,
+                "workspace_context": {"displayed_preview": {
+                    "session_id": session.session_id, "version_id": "v0000",
+                }},
+            })
+        self.assertEqual(english.status_code, 200, english.text)
+        self.assertEqual(english.json()["intent"]["planner"], "render:verified")
+        self.assertIn("displayed preview belongs to v0000", english.json()["intent"]["reply"])
+        self.assertNotIn("分辨率", english.json()["intent"]["reply"])
+
         artifact_dir = service.artifact_root / session.session_id / session.current.version_id
         artifact_dir.mkdir(parents=True)
         (artifact_dir / "figure.png").write_bytes(b"PNG")
@@ -589,17 +618,17 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_visualization_parameter_catalog_and_typed_session_updates(self):
         response = await self.client.get(
             "/api/visualization-parameters",
-            params={"figure_type": "compartment_diff_scatter"},
+            params={"figure_type": "loop_integrated"},
         )
         self.assertEqual(response.status_code, 200, response.text)
         figure = response.json()["figure_types"][0]
-        self.assertEqual(figure["figure_type"], "compartment_diff_scatter")
+        self.assertEqual(figure["figure_type"], "loop_integrated")
         parameters = {item["parameter"]: item for item in figure["parameters"]}
         self.assertEqual(
-            parameters["workflow_options.stable_a_color"]["group"], "color",
+            parameters["workflow_options.loop_color"]["group"], "color",
         )
         self.assertEqual(
-            parameters["workflow_options.point_size"]["default_value"], 1,
+            parameters["workflow_options.loop_size"]["default_value"], 12,
         )
         self.assertEqual(
             (await self.client.get(
@@ -666,6 +695,24 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         self.assertEqual(confirmed.json()["spec"]["analysis"]["resolution"], 100_000)
+
+    async def test_english_parameter_errors_follow_request_language(self):
+        await self.client.post("/api/sessions", json={"session_id": "english_errors", "spec": load_spec()})
+        response = await self.client.post(
+            "/api/sessions/english_errors/parameters",
+            headers={"Accept-Language": "en"},
+            json={"target_kind": "layout", "parameter": "width_cm", "value": -1, "render": False},
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("must be at least", response.json()["detail"])
+        self.assertNotRegex(response.json()["detail"], r"[\u3400-\u9fff]")
+        confirmation = await self.client.post(
+            "/api/sessions/english_errors/parameters",
+            headers={"Accept-Language": "en"},
+            json={"target_kind": "analysis", "parameter": "resolution", "value": 100000, "render": False},
+        )
+        self.assertEqual(confirmation.status_code, 409, confirmation.text)
+        self.assertIn("scientific computation", confirmation.json()["detail"]["message"])
 
     async def test_blank_chat_session_accepts_first_message_without_rendering(self):
         """A fresh page can chat before any figure or data source is loaded."""
@@ -906,11 +953,8 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             "render": False,
         })
 
-        self.assertEqual(response.status_code, 200, response.text)
-        payload = response.json()
-        self.assertEqual(payload["spec"]["figure_type"], "compartment_saddle")
-        self.assertEqual(payload["spec"]["analysis"]["resolution"], 100_000)
-        self.assertNotIn("saddle_resolution_preview", self.app.state.workspace.sessions)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("未登记", response.text)
 
     async def test_create_session_combines_hic_and_track_from_separate_sources(self):
         hic_root = Path(self.runtime.name) / "hic-source"
@@ -980,21 +1024,8 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             "figure_type": "tad_diff_stacked",
             "render": False,
         })
-        self.assertEqual(response.status_code, 200, response.text)
-        payload = response.json()
-        self.assertEqual(
-            {source["type"] for source in payload["spec"]["data_sources"]},
-            {"tad_tsv"},
-        )
-        request = CfizzRenderAdapter(
-            self.app.state.workspace.validator,
-            str(Path(self.runtime.name) / "tad-diff-request"),
-        ).build_request(payload["spec"])
-        self.assertEqual(request.entrypoint, "cfizz.api.analyze_tad_difference")
-        self.assertEqual(
-            {request.kwargs["control_boundaries_path"], request.kwargs["treatment_boundaries_path"]},
-            set(selected),
-        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("未登记", response.text)
 
     async def test_workflow_uses_exact_files_selected_in_its_configurator(self):
         data_dir = PROJECT_ROOT / "demo" / "cases" / "2121401" / "data"
@@ -1173,7 +1204,7 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(Path(first_bw).name, payload["intent"]["reply"])
         self.assertIn(Path(second_bw).name, payload["intent"]["reply"])
         spec = payload["spec"]
-        self.assertEqual(spec["figure_type"], "tracks_signal")
+        self.assertEqual(spec["figure_type"], "tracks_mixed")
         signal_names = {
             Path(source["path"]).name
             for source in spec["data_sources"]
@@ -1220,6 +1251,17 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("取消", payload["intent"]["reply"])
             self.assertIsNone(payload["job"])
             self.assertTrue(payload["spec"]["metadata"]["draft"])
+
+    async def test_english_chat_removed_figure_reply(self):
+        created = await self.client.post("/api/sessions/blank", json={"session_id": "english_removed_figure"})
+        self.assertEqual(created.status_code, 200, created.text)
+        response = await self.client.post(
+            "/api/sessions/english_removed_figure/chat",
+            json={"message": "画 O/E 热图", "language": "en", "render": False},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["intent"]["planner"], "catalog:removed-figure")
+        self.assertIn("no longer available", response.json()["intent"]["reply"])
 
     async def test_chat_workflow_hides_authorized_root_dump(self):
         created = await self.client.post("/api/sessions/blank", json={"session_id": "chat_auth_message"})
@@ -1508,32 +1550,13 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         color = current["spec"]["panels"][2]["layers"][0]["style"]["color"]
         self.assertEqual(color, "#009E73")
 
-    async def test_chat_applies_recommended_compartment_diff_palette_without_ai(self):
+    async def test_retired_compartment_scatter_cannot_start_session(self):
         spec = load_spec()
         spec["figure_type"] = "compartment_diff_scatter"
-        spec["workflow_options"] = {}
         created = await self.client.post(
-            "/api/sessions",
-            json={"session_id": "compartment_diff_palette", "spec": spec},
+            "/api/sessions", json={"session_id": "retired_scatter", "spec": spec},
         )
-        self.assertEqual(created.status_code, 200, created.text)
-
-        response = await self.client.post(
-            "/api/sessions/compartment_diff_palette/chat",
-            json={"message": "你推荐一套吧", "render": False},
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        payload = response.json()
-        self.assertEqual(payload["intent"]["action"], "patch")
-        self.assertEqual(payload["version_id"], "v0002")
-        self.assertEqual(payload["spec"]["workflow_options"], {
-            "stable_a_color": "#0072B2",
-            "stable_b_color": "#009E73",
-            "a_to_b_color": "#E69F00",
-            "b_to_a_color": "#D55E00",
-            "control_density_color": "#56B4E9",
-            "treatment_density_color": "#CC79A7",
-        })
+        self.assertEqual(created.status_code, 409)
 
     async def test_restores_a_selected_history_version_and_renders_it(self):
         await self.client.post("/api/sessions", json={"session_id": "restore_history", "spec": load_spec()})
@@ -1770,6 +1793,63 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["intent"]["action"], "answer")
         self.assertIsNone(payload["job"])
         self.assertEqual(payload["version_id"], before["version_id"])
+
+    async def test_compound_region_request_reaches_planner_without_partial_edit(self):
+        class ClarifyingPlanner:
+            def status(self):
+                return {"mode": "ai-assisted", "provider": "deepseek", "model": "test"}
+
+            async def interpret_async(self, message, spec):
+                return IntentResult("clarify", "请确认轨道顺序。", planner="test:compound")
+
+        self.app.state.workspace.planner_registry.planners["deepseek"] = ClarifyingPlanner()
+        await self.client.post("/api/sessions", json={"session_id": "compound", "spec": load_spec()})
+        response = await self.client.post("/api/sessions/compound/chat", json={
+            "message": "改到 chr17:75-76Mb，ATAC 改蓝色并移到上面，导出 PNG",
+            "provider": "deepseek", "render": False,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["intent"]["planner"], "test:compound")
+        self.assertEqual(payload["version_id"], "v0001")
+
+    async def test_explicit_export_after_answer_submits_render(self):
+        class AnswerPlanner:
+            def status(self):
+                return {"mode": "ai-assisted", "provider": "deepseek", "model": "test"}
+
+            async def interpret_async(self, message, spec):
+                return IntentResult("answer", "参数已满足。", planner="test:answer")
+
+        self.app.state.workspace.planner_registry.planners["deepseek"] = AnswerPlanner()
+        await self.client.post("/api/sessions", json={"session_id": "export", "spec": load_spec()})
+        response = await self.client.post("/api/sessions/export/chat", json={
+            "message": "导出当前图", "provider": "deepseek",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["intent"]["action"], "render")
+        self.assertIsNotNone(payload["job"])
+        self.assertEqual(payload["version_id"], "v0001")
+
+    async def test_compound_answer_does_not_export_unmodified_figure(self):
+        class AnswerPlanner:
+            def status(self):
+                return {"mode": "ai-assisted", "provider": "deepseek", "model": "test"}
+
+            async def interpret_async(self, message, spec):
+                return IntentResult("answer", "好的。", planner="test:answer")
+
+        self.app.state.workspace.planner_registry.planners["deepseek"] = AnswerPlanner()
+        await self.client.post("/api/sessions", json={"session_id": "compound_export", "spec": load_spec()})
+        response = await self.client.post("/api/sessions/compound_export/chat", json={
+            "message": "改为 chr17:75-76Mb，ATAC 改蓝色并导出 PNG", "provider": "deepseek",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["intent"]["action"], "clarify")
+        self.assertIsNone(payload["job"])
+        self.assertEqual(payload["version_id"], "v0001")
 
     async def test_gene_location_uses_reference_and_confirmation_applies_viewport(self):
         await self.client.post("/api/sessions", json={"session_id": "gene", "spec": load_spec()})

@@ -8,6 +8,8 @@ Functions for plotting chromatin loop results:
 
 """
 
+from cfizz.viz.render_options import save_rendered_figure
+
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle, Circle, FancyArrowPatch
@@ -136,7 +138,7 @@ def plot_loops(
     plt.tight_layout()
     
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig
 
@@ -405,7 +407,7 @@ def plot_heatmap_with_loops(
         save_kwargs = {"format": fmt, "bbox_inches": "tight"}
         if fmt == "png":
             save_kwargs["dpi"] = dpi
-        fig.savefig(f"{output_path}.{fmt}", **save_kwargs)
+        save_rendered_figure(fig, f"{output_path}.{fmt}", **save_kwargs)
     plt.close(fig)
     print(f"图片已保存: {output_path}.{'/'.join(formats or ['png', 'svg'])}")
 
@@ -525,9 +527,9 @@ def plot_multi_heatmap_with_loops(
         )
     
     # 4. 保存图片（直接保存 PNG + SVG）
-    fig.savefig(f"{output_path}.png", dpi=dpi, bbox_inches='tight')
-    fig.savefig(f"{output_path}.svg", dpi=dpi, bbox_inches='tight')
-    fig.savefig(f"{output_path}.pdf", bbox_inches='tight')
+    save_rendered_figure(fig, f"{output_path}.png", dpi=dpi, bbox_inches='tight')
+    save_rendered_figure(fig, f"{output_path}.svg", dpi=dpi, bbox_inches='tight')
+    save_rendered_figure(fig, f"{output_path}.pdf", bbox_inches='tight')
     plt.close(fig)
     print(f"图片已保存: {output_path}.png/.svg")
 
@@ -635,6 +637,6 @@ def plot_loop_comparison(
     plt.tight_layout()
     
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig

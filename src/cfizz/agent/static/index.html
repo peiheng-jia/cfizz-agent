@@ -20,22 +20,14 @@
         <button id="redoButton" disabled data-i18n="redo">重做</button>
         <select id="languageSelect" class="language-select" aria-label="Language"><option value="zh-CN">中文</option><option value="en">English</option></select>
       </div>
-      <nav class="sidebar-tabs" aria-label="工作区">
+      <nav class="sidebar-tabs" aria-label="工作区" data-i18n-aria="ariaWorkspace">
         <button id="chatTab" type="button" class="active" aria-selected="true" data-i18n="chat">对话</button>
-        <button id="settingsTab" type="button" aria-selected="false" data-i18n="dataApi">数据与 API</button>
+        <button id="settingsTab" type="button" aria-selected="false" data-i18n="dataApi">出图与设置</button>
       </nav>
       <section id="settingsPanel" class="sidebar-panel settings-panel" hidden>
         <div id="workspaceSettings" class="workspace-settings compact-workspace">
-          <section class="workspace-overview" aria-labelledby="datasetWorkspaceTitle">
-            <div class="workspace-overview-copy">
-              <span class="section-kicker" data-i18n="workspaceStatus">当前工作区</span>
-              <strong id="datasetWorkspaceTitle" data-i18n="dataWorkspaceEmpty">尚未导入数据</strong>
-              <small id="datasetWorkspaceMeta" data-i18n="dataWorkspaceEmptyHint">导入 .cool/.mcool 文件或实验目录后开始绘图。</small>
-            </div>
-            <div class="workspace-overview-actions">
-              <button id="openDataDialog" type="button" class="workspace-action primary-soft"><span data-i18n="manageData">导入 / 管理数据</span></button>
-              <button id="openApiDialog" type="button" class="workspace-action"><span data-i18n="dialogueSettings">对话设置</span><small id="settingsSummary">本地规则</small></button>
-            </div>
+          <section class="workspace-overview">
+            <button id="openApiDialog" type="button" class="workspace-action"><span data-i18n="dialogueSettings">对话设置</span><small id="settingsSummary">本地规则</small></button>
           </section>
 
           <dialog id="apiDialog" class="settings-dialog" aria-labelledby="apiDialogTitle">
@@ -46,14 +38,14 @@
               </header>
               <div class="provider-control">
                 <label for="plannerSelect" data-i18n="dialogueApi">理解模式</label>
-                <select id="plannerSelect" aria-label="选择对话理解 API"></select>
+                <select id="plannerSelect" aria-label="选择对话理解 API" data-i18n-aria="ariaPlanner"></select>
                 <small id="plannerHint" data-i18n="loadingConfig">正在读取配置……</small>
                 <details class="api-config">
                   <summary class="api-config-title"><strong data-i18n="connectAi">API 配置</strong><span data-i18n="memoryOnly">临时保存</span></summary>
                   <form id="apiConfigForm" class="api-config-body" autocomplete="off">
                     <div class="api-config-row">
-                      <select id="apiProvider" aria-label="要配置的 API"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option></select>
-                      <input id="apiModel" aria-label="模型名称" placeholder="deepseek-chat" spellcheck="false">
+                      <select id="apiProvider" aria-label="要配置的 API" data-i18n-aria="ariaProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option></select>
+                      <input id="apiModel" aria-label="模型名称" data-i18n-aria="ariaModel" placeholder="deepseek-chat" spellcheck="false">
                     </div>
                     <div class="api-key-row">
                       <input id="apiKey" type="password" aria-label="API Key" placeholder="输入 API Key" data-i18n-placeholder="apiKeyPlaceholder" autocomplete="new-password" spellcheck="false">
@@ -71,72 +63,7 @@
           </dialog>
 
           <form id="dataForm" class="data-form">
-            <dialog id="dataDialog" class="settings-dialog data-form" aria-labelledby="dataDialogTitle">
-              <div class="dialog-shell">
-                <header class="dialog-header">
-                  <div><h2 id="dataDialogTitle" data-i18n="importDataTitle">导入与管理数据</h2><p data-i18n="importDataHint">添加来源、设置绘图区域，并管理本次使用的数据。</p></div>
-                  <button type="button" class="dialog-close" data-dialog-close="dataDialog" data-i18n="close">关闭</button>
-                </header>
-                <section class="settings-section source-section">
-                  <div class="data-dialog-step"><span>01</span><strong data-i18n="addDataStep">添加数据源</strong></div>
-                  <div class="local-data-import">
-                    <div class="local-data-import-copy">
-                      <strong data-i18n="localImportTitle">从本机上传</strong>
-                      <small data-i18n="localImportHint">选择一个或多个数据文件，也可以保留文件夹结构整体上传。</small>
-                    </div>
-                    <div class="local-data-import-actions">
-                      <button id="chooseLocalFiles" type="button" class="primary"><span data-i18n="chooseLocalFiles">选择文件</span><small data-i18n="chooseLocalFilesHint">可多选</small></button>
-                      <button id="chooseLocalFolder" type="button"><span data-i18n="chooseLocalFolder">选择文件夹</span><small data-i18n="chooseLocalFolderHint">保留目录结构</small></button>
-                    </div>
-                    <input id="localDatasetFiles" type="file" multiple hidden accept=".cool,.mcool,.bw,.bigwig,.gtf,.gff,.gff3,.bed,.bedpe,.tsv,.txt,.npy">
-                    <input id="localDatasetFolder" type="file" multiple webkitdirectory directory hidden>
-                    <div id="localUploadProgress" class="local-upload-progress" role="status" aria-live="polite" hidden>
-                      <div><strong id="localUploadTitle" data-i18n="uploadPreparing">正在准备上传……</strong><span id="localUploadPercent">0%</span></div>
-                      <progress id="localUploadBar" max="100" value="0">0%</progress>
-                      <small id="localUploadDetail"></small>
-                    </div>
-                  </div>
-                  <details class="server-data-import">
-                    <summary><span><strong data-i18n="serverImportTitle">使用服务器目录</strong><small data-i18n="serverImportHint">适合管理员或已经通过 SFTP 上传的数据。</small></span></summary>
-                    <div class="data-path-row"><input id="dataPath" form="dataForm" placeholder="/data/sample.mcool 或 /data/case1" data-i18n-placeholder="dataPathPlaceholder"><button id="dataImportButton" type="submit" form="dataForm" data-i18n="load">导入数据源</button></div>
-                  </details>
-                  <div class="data-dialog-step region-step"><span>02</span><strong data-i18n="regionSettingsStep">设置绘图范围</strong></div>
-                  <div class="dataset-options">
-                    <div class="dataset-region-control">
-                      <div class="dataset-option-heading">
-                        <label for="datasetGene" data-i18n="drawingRegion">绘图区域</label>
-                        <select id="datasetRegionMode" aria-label="绘图区域选择方式"><option value="auto" data-i18n="regionAuto">自动推荐</option><option value="manual" data-i18n="regionManual">指定区域</option></select>
-                      </div>
-                      <input id="datasetGene" placeholder="由系统根据图类型与所选文件推荐" disabled>
-                      <small id="datasetRegionStatus" class="dataset-region-status" role="status" aria-live="polite">导入数据并选择图类型后，将在这里显示预计范围。</small>
-                    </div>
-                    <div class="reference-build-control">
-                      <label for="referenceBuild" data-i18n="referenceGenome">参考注释</label>
-                      <select id="referenceBuild" aria-label="参考注释来源"><option value="builtin:hg38" data-reference-build="hg38" data-i18n="humanHg38">内置 · hg38 / GRCh38</option></select>
-                      <small id="referenceBuildStatus" class="reference-build-status" role="status" aria-live="polite"></small>
-                    </div>
-                  </div>
-                  <div id="datasetAuthorizationBanner" class="dataset-authorization-banner" role="alert" aria-live="assertive" hidden>
-                    <div class="dataset-authorization-copy"><strong data-i18n="authorizationTitle">需要授权新目录</strong><p id="datasetAuthorizationMessage"></p></div>
-                    <div class="dataset-authorization-actions">
-                      <button id="authorizeDataset" type="button" class="primary" data-i18n="authorizeRetry">授权并重新扫描</button>
-                      <button id="dismissDatasetAuthorization" type="button" data-i18n="authorizationDismiss">暂不处理</button>
-                    </div>
-                  </div>
-                  <small id="datasetHint" data-i18n="datasetHint">本机文件会先上传到服务器并自动识别；也可以使用服务器上的现有目录。</small>
-                  <details id="datasetSourceShelf" class="dataset-source-shelf" hidden open>
-                    <summary class="dataset-source-shelf-header">
-                      <span class="dataset-source-summary-row">
-                        <span class="dataset-source-summary-copy"><strong data-i18n="importedSources">已导入数据源</strong><small data-i18n="sessionOnlySources">可同时勾选多个来源，并在下方统一选择 Hi-C、轨道和注释文件。</small></span>
-                        <span id="datasetSourceCount">0</span>
-                      </span>
-                    </summary>
-                    <div id="datasetSourceList" class="dataset-source-list"></div>
-                  </details>
-                </section>
-                <footer class="dialog-footer data-dialog-footer"><button id="confirmDataDialog" type="button" class="primary" data-dialog-close="dataDialog" data-i18n="done">完成</button></footer>
-              </div>
-            </dialog>
+
 
             <section class="figure-settings-section figure-control-dock" aria-labelledby="figureControlTitle">
               <div class="figure-dock-header">
@@ -169,13 +96,13 @@
                   <div class="figure-type-control">
                     <div class="figure-type-heading-row">
                       <span class="figure-type-section-label" data-i18n="directFigures">基础图形</span>
-                      <div class="figure-availability-legend" aria-label="图形可用状态">
+                      <div class="figure-availability-legend" aria-label="图形可用状态" data-i18n-aria="ariaFigureAvailability">
                         <span class="ready"><i></i><span data-i18n="figureReady">可生成</span></span>
                         <span class="missing"><i></i><span data-i18n="figureNeedsData">需补数据</span></span>
                       </div>
                     </div>
-                    <select id="figureTypeSelect" aria-label="选择图类型" hidden></select>
-                    <div id="figureTypeChoices" class="figure-type-choices" aria-label="选择基础图形"></div>
+                    <select id="figureTypeSelect" aria-label="选择图类型" data-i18n-aria="ariaFigureType" hidden></select>
+                    <div id="figureTypeChoices" class="figure-type-choices" aria-label="选择基础图形" data-i18n-aria="ariaBasicFigures"></div>
                     <small id="figureTypeHint" data-i18n="loadingTypes">正在读取图类型……</small>
                   </div>
                   <details class="workflow-catalog"><summary data-i18n="workflowCatalog">更多 CFIZZ 工作流</summary><div id="workflowCatalog"></div><section id="workflowConfigurator" class="workflow-configurator" hidden></section><small id="workflowActionHint" class="workflow-action-hint" hidden></small></details>
@@ -189,7 +116,7 @@
               <div class="dataset-results-body">
                 <div id="datasetResolution" class="dataset-resolution" hidden>
                   <div class="resolution-copy"><label for="datasetResolutionSelect" data-i18n="resolutionChoice">共同分辨率</label><small id="datasetResolutionHint"></small></div>
-                  <select id="datasetResolutionSelect" aria-label="选择共同分辨率"></select>
+                  <select id="datasetResolutionSelect" aria-label="选择共同分辨率" data-i18n-aria="ariaResolution"></select>
                 </div>
                 <div id="datasetFiles"></div>
                 <input id="datasetUploadInput" type="file" multiple hidden accept=".cool,.mcool,.bw,.bigwig,.gtf,.gff,.gff3,.bed,.bedpe,.tsv,.txt,.npy">
@@ -233,18 +160,28 @@
             <strong id="renderTitle">正在生成图形</strong>
             <p id="renderDetail">正在准备数据与绘图参数……</p>
             <div class="render-progress-heading"><span id="renderStage">准备任务</span><strong id="renderProgressText">约 0%</strong></div>
-            <div id="renderProgressTrack" class="progress-track" role="progressbar" aria-label="预计绘图进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="renderProgressBar"></span></div>
+            <div id="renderProgressTrack" class="progress-track" role="progressbar" aria-label="预计绘图进度" data-i18n-aria="ariaRenderProgress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="renderProgressBar"></span></div>
             <div class="render-time-row"><small id="renderElapsed">已用时 0 秒</small><small id="renderEta">正在估算剩余时间</small></div>
             <button id="cancelRender" class="render-cancel" type="button" data-i18n="cancelRender">取消生成</button>
           </div>
         </div>
       </div>
       <aside id="historyPanel" class="history-panel" hidden>
-        <header><div><strong data-i18n="versionHistory">版本历史</strong><small data-i18n="historyHint">选择任一版本恢复并重新绘图</small></div><button id="closeHistory" type="button" aria-label="关闭历史版本">×</button></header>
+        <header><div><strong data-i18n="versionHistory">版本历史</strong><small data-i18n="historyHint">选择任一版本恢复并重新绘图</small></div><button id="closeHistory" type="button" aria-label="关闭历史版本" data-i18n-aria="ariaCloseHistory">×</button></header>
         <div id="historyList" class="history-list"></div>
       </aside>
       </div>
       <footer class="figure-footer">
+        <details id="figureSettings" class="figure-settings" hidden>
+          <summary data-i18n="layoutSettings">版式与比较</summary>
+          <div class="figure-settings-body">
+            <div id="layoutParameterControls"></div>
+            <small id="marginNotice" role="status" hidden></small>
+            <small id="sharedScaleStatus"></small>
+            <button id="comparisonPreset" type="button" data-i18n="comparisonPreset">比较预设</button>
+            <button id="loopPreset" type="button" data-i18n="loopPreset">Loop 预设</button>
+          </div>
+        </details>
         <div><span data-i18n="region">区域</span><strong id="regionLabel">—</strong></div>
         <div><span data-i18n="resolution">分辨率</span><strong id="resolutionLabel">—</strong></div>
         <div><span data-i18n="version">版本</span><strong id="versionLabel">—</strong></div>
@@ -257,6 +194,7 @@
           </div>
         </div>
         <div class="download-group">
+          <button id="publicationPreset" type="button" disabled data-i18n="publicationPreset">出版版式</button>
           <a id="svgDownload" class="download disabled" href="#" download><span data-i18n="download">下载</span> SVG</a>
           <a id="pngDownload" class="download disabled" href="#" download><span data-i18n="download">下载</span> PNG</a>
           <a id="pdfDownload" class="download disabled" href="#" download><span data-i18n="download">下载</span> PDF</a>
@@ -268,36 +206,36 @@
       <header class="context-pane-header">
         <div>
           <p class="eyebrow">WORKSPACE CONTEXT</p>
-          <h2 id="contextPaneTitle">数据与可视化</h2>
+          <h2 id="contextPaneTitle" data-i18n="contextTitle">数据与可视化</h2>
         </div>
-        <button id="openContextDataDialog" type="button">管理数据</button>
+        <button id="openContextDataDialog" type="button" class="primary-soft" data-i18n="manageData">导入 / 管理数据</button>
       </header>
       <section class="context-selection" aria-live="polite">
-        <span>当前选择</span>
-        <strong id="contextSelectionSummary">尚未导入数据</strong>
-        <small id="contextSelectionDetail">导入数据后，Agent 会同步理解这里的文件与可用图形。</small>
+        <span data-i18n="contextSelection">当前选择</span>
+        <strong id="contextSelectionSummary" data-i18n="dataWorkspaceEmpty">尚未导入数据</strong>
+        <small id="contextSelectionDetail" data-i18n="contextEmptyDetail">导入数据后，Agent 会同步理解这里的文件与可用图形。</small>
       </section>
       <div class="context-pane-body">
         <details class="context-section context-files" open>
           <summary>
-            <span><strong>分析文件</strong><small>参与当前绘图规划</small></span>
+            <span><strong data-i18n="contextAnalysisFiles">分析文件</strong><small data-i18n="contextAnalysisHint">参与当前绘图规划</small></span>
             <em id="contextFileCount">0</em>
           </summary>
           <div class="context-selected-toolbar">
-            <div><strong>已选择的文件</strong><small>按图形自动匹配输入</small></div>
-            <button id="openContextFileDialog" type="button">选择文件</button>
+            <div><strong data-i18n="contextSelectedFiles">已选择的文件</strong><small data-i18n="contextMatchHint">按图形自动匹配输入</small></div>
+            <button id="openContextFileDialog" type="button" data-i18n="contextChooseFiles">选择文件</button>
           </div>
           <div id="contextFileBrowser" class="context-file-browser">
-            <div class="context-empty">尚未选择文件</div>
+            <div class="context-empty" data-i18n="contextNoFiles">尚未选择文件</div>
           </div>
         </details>
         <details class="context-section context-figures" open>
           <summary>
-            <span><strong>可生成图形</strong><small>按当前数据筛选</small></span>
+            <span><strong data-i18n="contextAvailableFigures">可生成图形</strong><small data-i18n="contextFilterHint">按当前数据筛选</small></span>
             <em id="contextReadyCount">0 可生成</em>
           </summary>
           <div id="contextFigureTree" class="context-figure-tree">
-            <div class="context-empty">正在读取图形目录……</div>
+            <div class="context-empty" data-i18n="loadingTypes">正在读取图形目录……</div>
           </div>
         </details>
       </div>
@@ -307,15 +245,15 @@
   <dialog id="contextFileDialog" class="settings-dialog context-file-dialog" aria-labelledby="contextFileDialogTitle">
     <div class="dialog-shell">
       <header class="dialog-header context-file-dialog-header">
-        <div><h2 id="contextFileDialogTitle">选择分析文件</h2><p>先选择要参与分析的数据，系统会据此判断可以生成哪些图形。</p></div>
-        <button type="button" class="dialog-close" data-dialog-close="contextFileDialog">关闭</button>
+        <div><h2 id="contextFileDialogTitle" data-i18n="contextDialogTitle">选择分析文件</h2><p data-i18n="contextDialogHint">先选择要参与分析的数据，系统会据此判断可以生成哪些图形。</p></div>
+        <button type="button" class="dialog-close" data-dialog-close="contextFileDialog" data-i18n="close">关闭</button>
       </header>
       <div class="context-file-dialog-toolbar">
-        <label class="context-picker-search"><span>搜索</span><input id="contextPickerSearch" type="search" placeholder="输入文件名、样本或类型" aria-label="搜索文件名、样本或类型"></label>
+        <label class="context-picker-search"><span data-i18n="contextSearch">搜索</span><input id="contextPickerSearch" type="search" placeholder="输入文件名、样本或类型" data-i18n-placeholder="contextSearchPlaceholder" aria-label="搜索文件名、样本或类型" data-i18n-aria="contextSearchPlaceholder"></label>
         <div class="context-picker-actions">
-          <button id="contextPickerRecommend" type="button">选择全部已识别</button>
-          <button id="contextPickerSelectVisible" type="button">全选当前列表</button>
-          <button id="contextPickerClear" type="button">清空</button>
+          <button id="contextPickerRecommend" type="button" data-i18n="contextSelectRecognized">选择全部已识别</button>
+          <button id="contextPickerSelectVisible" type="button" data-i18n="contextSelectVisible">全选当前列表</button>
+          <button id="contextPickerClear" type="button" data-i18n="clearAll">清空</button>
         </div>
       </div>
       <div class="context-picker-location">
@@ -323,18 +261,84 @@
         <div id="contextPickerBreadcrumb" class="context-picker-breadcrumb"></div>
       </div>
       <div class="context-picker-main">
-        <nav id="contextPickerRoles" class="context-picker-navigation" aria-label="文件分类"></nav>
-        <section class="context-picker-files" aria-label="文件列表">
-          <div class="context-picker-columns"><span>名称</span><span>类型</span><span>样本</span><span>状态</span></div>
+        <nav id="contextPickerRoles" class="context-picker-navigation" aria-label="文件分类" data-i18n-aria="ariaFileCategories"></nav>
+        <section class="context-picker-files" aria-label="文件列表" data-i18n-aria="ariaFileList">
+          <div class="context-picker-columns"><span data-i18n="contextName">名称</span><span data-i18n="contextType">类型</span><span data-i18n="contextSample">样本</span><span data-i18n="contextStatus">状态</span></div>
           <div id="contextPickerList" class="context-picker-list"></div>
         </section>
       </div>
       <footer class="context-picker-footer">
         <div><strong id="contextPickerSelectionCount">已选择 0 个文件</strong><small id="contextPickerVisibleCount">显示 0 个项目</small></div>
-        <div><button type="button" data-dialog-close="contextFileDialog">取消</button><button id="applyContextFileSelection" type="button" class="primary">应用选择</button></div>
+        <div><button type="button" data-dialog-close="contextFileDialog" data-i18n="contextCancel">取消</button><button id="applyContextFileSelection" type="button" class="primary" data-i18n="contextApply">应用选择</button></div>
       </footer>
     </div>
   </dialog>
-    <script src="/assets/app.js?v=95"></script>
+            <dialog id="dataDialog" class="settings-dialog data-form" aria-labelledby="dataDialogTitle">
+              <div class="dialog-shell">
+                <header class="dialog-header">
+                  <div><h2 id="dataDialogTitle" data-i18n="importDataTitle">导入与管理数据</h2><p data-i18n="importDataHint">添加来源、设置绘图区域，并管理本次使用的数据。</p></div>
+                  <button type="button" class="dialog-close" data-dialog-close="dataDialog" data-i18n="close">关闭</button>
+                </header>
+                <section class="settings-section source-section">
+                  <div class="data-dialog-step"><span>01</span><strong data-i18n="addDataStep">添加数据源</strong></div>
+                  <div class="local-data-import">
+                    <div class="local-data-import-copy">
+                      <strong data-i18n="localImportTitle">从本机上传</strong>
+                      <small data-i18n="localImportHint">选择一个或多个数据文件，也可以保留文件夹结构整体上传。</small>
+                    </div>
+                    <div class="local-data-import-actions">
+                      <button id="chooseLocalFiles" type="button" class="primary"><span data-i18n="chooseLocalFiles">选择文件</span><small data-i18n="chooseLocalFilesHint">可多选</small></button>
+                      <button id="chooseLocalFolder" type="button"><span data-i18n="chooseLocalFolder">选择文件夹</span><small data-i18n="chooseLocalFolderHint">保留目录结构</small></button>
+                    </div>
+                    <input id="localDatasetFiles" type="file" multiple hidden accept=".cool,.mcool,.bw,.bigwig,.gtf,.gff,.gff3,.bed,.bedpe,.tsv,.txt,.npy">
+                    <input id="localDatasetFolder" type="file" multiple webkitdirectory directory hidden>
+                    <div id="localUploadProgress" class="local-upload-progress" role="status" aria-live="polite" hidden>
+                      <div><strong id="localUploadTitle" data-i18n="uploadPreparing">正在准备上传……</strong><span id="localUploadPercent">0%</span></div>
+                      <progress id="localUploadBar" max="100" value="0">0%</progress>
+                      <small id="localUploadDetail"></small>
+                    </div>
+                  </div>
+                  <details class="server-data-import">
+                    <summary><span><strong data-i18n="serverImportTitle">使用服务器目录</strong><small data-i18n="serverImportHint">适合管理员或已经通过 SFTP 上传的数据。</small></span></summary>
+                    <div class="data-path-row"><input id="dataPath" form="dataForm" placeholder="/data/sample.mcool 或 /data/case1" data-i18n-placeholder="dataPathPlaceholder"><button id="dataImportButton" type="submit" form="dataForm" data-i18n="load">导入数据源</button></div>
+                  </details>
+                  <div class="data-dialog-step region-step"><span>02</span><strong data-i18n="regionSettingsStep">设置绘图范围</strong></div>
+                  <div class="dataset-options">
+                    <div class="dataset-region-control">
+                      <div class="dataset-option-heading">
+                        <label for="datasetGene" data-i18n="drawingRegion">绘图区域</label>
+                        <select id="datasetRegionMode" aria-label="绘图区域选择方式" data-i18n-aria="ariaRegionMode"><option value="auto" data-i18n="regionAuto">自动推荐</option><option value="manual" data-i18n="regionManual">指定区域</option></select>
+                      </div>
+                      <input id="datasetGene" data-i18n-placeholder="regionAutoPlaceholder" placeholder="由系统根据图类型与所选文件推荐" disabled>
+                      <small id="datasetRegionStatus" class="dataset-region-status" role="status" aria-live="polite">导入数据并选择图类型后，将在这里显示预计范围。</small>
+                    </div>
+                    <div class="reference-build-control">
+                      <label for="referenceBuild" data-i18n="referenceGenome">参考注释</label>
+                      <select id="referenceBuild" aria-label="参考注释来源" data-i18n-aria="ariaReference"><option value="builtin:hg38" data-reference-build="hg38" data-i18n="humanHg38">内置 · hg38 / GRCh38</option></select>
+                      <small id="referenceBuildStatus" class="reference-build-status" role="status" aria-live="polite"></small>
+                    </div>
+                  </div>
+                  <div id="datasetAuthorizationBanner" class="dataset-authorization-banner" role="alert" aria-live="assertive" hidden>
+                    <div class="dataset-authorization-copy"><strong data-i18n="authorizationTitle">需要授权新目录</strong><p id="datasetAuthorizationMessage"></p></div>
+                    <div class="dataset-authorization-actions">
+                      <button id="authorizeDataset" type="button" class="primary" data-i18n="authorizeRetry">授权并重新扫描</button>
+                      <button id="dismissDatasetAuthorization" type="button" data-i18n="authorizationDismiss">暂不处理</button>
+                    </div>
+                  </div>
+                  <small id="datasetHint" data-i18n="datasetHint">本机文件会先上传到服务器并自动识别；也可以使用服务器上的现有目录。</small>
+                  <details id="datasetSourceShelf" class="dataset-source-shelf" hidden open>
+                    <summary class="dataset-source-shelf-header">
+                      <span class="dataset-source-summary-row">
+                        <span class="dataset-source-summary-copy"><strong data-i18n="importedSources">已导入数据源</strong><small data-i18n="sessionOnlySources">可同时勾选多个来源，并在下方统一选择 Hi-C、轨道和注释文件。</small></span>
+                        <span id="datasetSourceCount">0</span>
+                      </span>
+                    </summary>
+                    <div id="datasetSourceList" class="dataset-source-list"></div>
+                  </details>
+                </section>
+                <footer class="dialog-footer data-dialog-footer"><button id="confirmDataDialog" type="button" class="primary" data-dialog-close="dataDialog" data-i18n="done">完成</button></footer>
+              </div>
+            </dialog>
+    <script src="/assets/app.js?v=96"></script>
 </body>
 </html>

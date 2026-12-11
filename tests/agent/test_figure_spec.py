@@ -50,6 +50,18 @@ def minimal_spec():
 
 
 class FigureSpecValidatorTests(unittest.TestCase):
+    def test_export_formats_reject_invalid_or_duplicate_values(self):
+        for formats in ([], ["png", "png"], ["eps"], "png"):
+            with self.subTest(formats=formats):
+                spec = minimal_spec()
+                spec["export"] = {"formats": formats}
+                result = FigureSpecValidator().validate(spec, inspect_files=False)
+                self.assertIn("invalid_export_formats", [issue.code for issue in result.errors])
+        spec = minimal_spec()
+        spec["export"] = None
+        result = FigureSpecValidator().validate(spec, inspect_files=False)
+        self.assertIn("invalid_export_formats", [issue.code for issue in result.errors])
+
     def test_resolves_auto_resolution_and_defaults(self):
         validator = FigureSpecValidator(StubInspector())
         result = validator.validate(minimal_spec())

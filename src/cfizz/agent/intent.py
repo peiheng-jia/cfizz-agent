@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 
 from .capabilities import CapabilityCall, CapabilityRegistry, TargetSelector
 from .figure_types import FIGURE_TYPE_BY_ID, READY_FIGURE_TYPE_IDS
-from .parameters import ParameterCatalog
+from .parameters import ParameterCatalog, ParameterEdit
 
 
 _COLOR_WORDS = {
@@ -77,6 +77,76 @@ class SimpleIntentInterpreter:
             return IntentResult("undo", "已准备撤销到上一版。")
         if lowered in {"重做", "redo", "恢复下一版"}:
             return IntentResult("redo", "已准备恢复下一版。")
+        if lowered in {"comparison preset", "comparison_preset", "比较预设", "应用比较预设"}:
+            english = lowered in {"comparison preset", "comparison_preset"}
+            catalog = ParameterCatalog(spec)
+            parameters = catalog.model_catalog()
+            y_targets = {item.get("target_id") for item in parameters if item["parameter"] == "style.y_scale_group"}
+            layers = list(self._all_layers(spec))
+            hics = [layer for layer in layers if layer.get("kind") == "hic" and layer.get("visible", True)]
+            signals = [layer for layer in layers if layer.get("kind") == "bigwig" and layer.get("visible", True) and layer["id"] in y_targets]
+            operations = []
+            descriptions = []
+            if len(hics) >= 2 and any(item["parameter"] == "shared_color_scale" for item in parameters):
+                descriptions.append("shared heatmap scales" if english else "共享热图色标")
+                operations.append({"op": "update", "target_kind": "analysis", "field": "shared_color_scale", "value": True})
+                flip_targets = {item.get("target_id") for item in catalog.model_catalog() if item["parameter"] == "style.flip_vertical"}
+                for index, layer in enumerate(hics):
+                    if layer["id"] in flip_targets:
+                        operations.append(catalog.compile(ParameterEdit(target_kind="layer", target_id=layer["id"], parameter="style.flip_vertical", value=len(hics) == 2 and index == 1))[0])
+            if len(signals) >= 2:
+                descriptions.append("signal axes grouped by assay" if english else "按 assay 统一信号轨道 y 轴")
+                operations.extend(CapabilityRegistry().compile(CapabilityCall(
+                    capability_id="tracks.sync_y_axis",
+                    target=TargetSelector(scope="layer", ids=[layer["id"] for layer in signals], kinds=["bigwig"]),
+                    arguments_json='{"mode":"by_assay"}',
+                ), spec).operations)
+            if not operations:
+                return IntentResult("clarify", "Comparison requires at least two Hi-C samples or two signal tracks with shared-axis support in the selected renderer." if english else "比较预设需要两个 Hi-C 样本，或至少两条支持共享 y 轴的信号轨道。", planner="rules:comparison-preset")
+            return IntentResult("patch", ("Keeping the current region and resolution; applying " + ", ".join(descriptions) + ".") if english else ("保持当前区域与分辨率，应用" + "、".join(descriptions) + "。"), {"summary": "Comparison preset" if english else "应用比较预设", "operations": operations}, planner="rules:comparison-preset")
+        if lowered in {"loop preset", "loop_preset", "应用 loop 预设", "loop 预设"}:
+            catalog = ParameterCatalog(spec)
+            available = {(item["target_kind"], item["parameter"], item.get("target_id")) for item in catalog.model_catalog()}
+            operations = []
+            for kind, name, value in (
+                ("figure", "workflow_options.loop_color", "blue"),
+                ("figure", "workflow_options.loop_alpha", 0.6),
+                ("figure", "workflow_options.loop_size", 12),
+                ("figure", "workflow_options.triangle_ratio", 1.0),
+            ):
+                if (kind, name, None) in available:
+                    operations.append(catalog.compile(ParameterEdit(target_kind=kind, parameter=name, value=value))[0])
+            if not operations:
+                return IntentResult("clarify", "当前图没有可应用的 Loop 预设参数。", planner="rules:loop-preset")
+            english = lowered in {"loop preset", "loop_preset"}
+            return IntentResult(
+                "patch",
+                "Applied Loop marker and triangle settings." if english else "已应用 Loop 圈与三角热图预设。",
+                {"summary": "Loop preset" if english else "应用 Loop 预设", "operations": operations},
+                planner="rules:loop-preset",
+            )
+        if lowered in {"publication-ready", "publication ready", "publication preset", "publication_preset", "出版预设", "投稿版式", "应用出版预设", "apply publication preset"}:
+            catalog = ParameterCatalog(spec)
+            available = {(item["target_kind"], item["parameter"]) for item in catalog.model_catalog()}
+            settings = (
+                ("layout", "width_cm", 14.5), ("layout", "left_margin_cm", 1.5),
+                ("layout", "right_margin_cm", 2.0), ("layout", "font_size", 6),
+                ("export", "dpi", 600), ("export", "formats", ["svg", "pdf"]),
+            )
+            operations = [
+                catalog.compile(ParameterEdit(target_kind=kind, parameter=name, value=value))[0]
+                for kind, name, value in settings if (kind, name) in available
+            ]
+            if not operations:
+                return IntentResult("clarify", "当前图没有可应用的出版版式参数。")
+            english = bool(re.search(r"[a-z]", lowered)) and not re.search(r"[\u3400-\u9fff]", lowered)
+            return IntentResult(
+                "patch",
+                ("Applying 180 mm total width where supported, 6 pt text, 600 DPI, and SVG/PDF export."
+                 if english else "应用出版版式：支持的图设置总宽约 180 mm、6 pt 文字、600 DPI，并导出 SVG/PDF。"),
+                {"summary": "Publication preset" if english else "应用出版版式", "operations": operations},
+                planner="rules:publication-preset",
+            )
         removed_figure = self._parse_removed_figure_type(lowered)
         if removed_figure is not None:
             label, alternative = removed_figure
@@ -861,23 +931,31 @@ class SimpleIntentInterpreter:
         compact = re.sub(r"\s+", "", str(text or "").casefold())
         retired_ids = {
             "hic_oe": ("O/E 热图", "O/E 矩阵可由单样本 Compartment 工作流根据 cool/mcool 计算；Agent 不单独生成 O/E 图。"),
-            "compartment_multi": ("多样本 Compartment 对比", "当前 Agent 暂不提供多样本 Compartment 对比；单样本 A/B Compartment 区域图仍可使用。"),
             "compartment_eigenvector": ("E1 特征向量轨道", "如需查看区室结果，请改用单样本 A/B Compartment 区域图。"),
             "tad_insulation_track": ("Insulation score 轨道", "如需查看 TAD，请改用 TAD 边界区域图或多样本 TAD 边界对比。"),
             "tad_boundary_square": ("方形 Hi-C + TAD 边界", "如需查看 TAD，请改用三角 Hi-C 的 TAD 边界区域图。"),
         }
+        retired_analysis = {
+            "compartment_saddle": "Compartment saddle", "tad_boundary_pileup": "TAD boundary pileup",
+            "loop_apa": "Loop APA", "loop_apa_multi": "Multi-sample Loop APA",
+            "compartment_diff_scatter": "Compartment difference scatter",
+            "tad_diff_stacked": "TAD difference classification", "loop_diff_stacked": "Loop difference classification",
+            "tad_diff_pileup": "Differential TAD pileup", "loop_diff_apa": "Differential Loop APA",
+        }
+        for figure_id, label in retired_analysis.items():
+            if figure_id in compact:
+                return label, "CFIZZ Agent 当前只支持交互式区域图；累计和差异分析请使用 cfizz CLI 或 Python API。"
         for figure_id, reply in retired_ids.items():
             if figure_id in compact:
                 return reply
-        if any(token in compact for token in (
-            "多样本compartment", "compartment多样本", "多样本区室对比", "多样本区室比较",
-            "multisamplecompartment", "multi-samplecompartment", "compartmentcomparison",
-        )):
-            return "多样本 Compartment 对比", "当前 Agent 暂不提供多样本 Compartment 对比；单样本 A/B Compartment 区域图仍可使用。"
+        if any(token in compact for token in ("saddle", "鞍形", "loopapa", "loop apa", "聚合峰值图")):
+            return "累计分析", "CFIZZ Agent 当前只支持交互式区域图；累计分析请使用 cfizz CLI 或 Python API。"
         compartment_context = any(token in compact for token in ("compartment", "区室", "a/b", "a／b"))
         if not compartment_context and any(token in compact for token in ("o/e", "oe图", "oe热图", "oe矩阵", "observed/expected")):
             return "O/E 热图", "O/E 矩阵可由单样本 Compartment 工作流根据 cool/mcool 计算；Agent 不单独生成 O/E 图。"
-        if any(token in compact for token in ("e1", "特征向量", "eigenvector")) and any(token in compact for token in ("轨道", "单独", "standalone", "track")):
+        if (not compartment_context
+                and any(token in compact for token in ("e1", "特征向量", "eigenvector"))
+                and any(token in compact for token in ("轨道", "单独", "standalone", "track"))):
             return "E1 特征向量轨道", "如需查看区室结果，请改用单样本 A/B Compartment 区域图。"
         if any(token in compact for token in ("insulation", "绝缘分数")) and any(token in compact for token in ("轨道", "单独", "standalone", "track")):
             return "Insulation score 轨道", "如需查看 TAD，请改用 TAD 边界区域图或多样本 TAD 边界对比。"
@@ -890,7 +968,7 @@ class SimpleIntentInterpreter:
         requests = (
             ("loop_apa", "Loop APA", ("loop apa", "loops apa", "环apa", "环 apa", "聚合峰值")),
             ("loop_heatmap", "Loop 标注热图", ("loop热图", "loop 热图", "标注loop", "标注 loop", "染色质环热图")),
-            ("compartment", "A/B Compartment 图", ("a/b compartment", "ab compartment", "a/b区室", "ab区室", "compartment图", "compartment 图")),
+            ("compartment", "A/B Compartment 图", ("a/b compartment 区域图", "ab compartment 区域图", "a/b compartment", "ab compartment", "a/b区室", "ab区室", "compartment区域图", "compartment 区域图", "compartment图", "compartment 图")),
             ("tad_insulation", "TAD / Insulation 图", ("insulation", "绝缘分数", "tad图", "tad 图")),
             ("hic_square", "方形 Hi-C 热图", ("方形热图", "方形 hic", "方形hi-c", "矩阵热图")),
             ("hic_triangle", "三角 Hi-C 热图", ("三角热图", "三角 hic", "三角hi-c")),

@@ -6,6 +6,8 @@ This module provides a high-level API for creating publication-quality
 integrated figures combining Hi-C heatmaps with genomic tracks.
 """
 
+from cfizz.viz.render_options import save_rendered_figure, shared_color_scale
+
 from typing import List, Optional, Tuple, Dict, Any
 from pathlib import Path
 import numpy as np
@@ -213,6 +215,12 @@ class HeatmapTracks:
                 ax = fig.add_axes(hic_axes_reversed[i])
                 hic_axes_list.append(ax)
                 
+                if not shared_color_scale():
+                    values = matrices[i][np.isfinite(matrices[i]) & (matrices[i] > 0)]
+                    local_min, local_max = get_matrix_range(values) if values.size else (0.001, 1.0)
+                    vmin = kwargs.get("vmin", local_min)
+                    vmax = kwargs.get("vmax", local_max)
+                    norm = LogNorm(vmin=vmin, vmax=vmax) if hic_color_scale == "log" else Normalize(vmin=vmin, vmax=vmax)
                 # Plot 45-degree heatmap
                 # matrices[i] 保持原始顺序（与 hics 列表对应）
                 _plot_rotated_heatmap(
@@ -270,24 +278,23 @@ class HeatmapTracks:
         # FIX: vmin/vmax might be None (external not specified + auto failed on empty matrix)
         _vmin = vmin if vmin is not None else 0.001
         _vmax = vmax if vmax is not None else 1.0
-        if len(hic_axes_list) > 0:
-            ax = hic_axes_list[0]
-            cbar_left = (layout.left_margin_cm + layout.core_width_cm + 0.2) / layout.total_width_cm
+        colorbar_axes = hic_axes_list[:1] if shared_color_scale() else hic_axes_list
+        for ax in colorbar_axes:
+            mappable = ax.collections[0] if ax.collections else None
+            if mappable is None:
+                continue
+            position = ax.get_position()
             setup_colorbar(
-                fig=fig,
-                sc=ax.collections[0] if ax.collections else None,
-                vmin=_vmin,
-                vmax=_vmax,
-                balance=balance,
-                colorbar_left=cbar_left,
-                colorbar_bottom=0.75,
+                fig=fig, sc=mappable, vmin=mappable.norm.vmin, vmax=mappable.norm.vmax,
+                balance=balance, color_scale=hic_color_scale,
+                colorbar_left=(layout.left_margin_cm + layout.core_width_cm + 0.2) / layout.total_width_cm,
+                colorbar_bottom=0.75 if shared_color_scale() else position.y0 + position.height * 0.55,
                 colorbar_width=0.2 / layout.total_width_cm,
-                colorbar_height=0.15,
-                label_fontsize=font_size,
-                tick_fontsize=font_size,
-                label_orientation='horizontal'  # 水平 label（适合 45 度旋转热图）
+                colorbar_height=0.15 if shared_color_scale() else min(0.15, position.height * 0.35),
+                label_fontsize=font_size, tick_fontsize=font_size,
+                label_orientation="horizontal",
             )
-        
+
         # Plot tracks (T-7.2 + T-7.3 + T-7.4)
         tracks_kwargs = kwargs.get('tracks_kwargs', None)
         HeatmapTracks._plot_tracks(
@@ -313,7 +320,7 @@ class HeatmapTracks:
             save_kwargs = {"format": fmt}
             if fmt == "png":
                 save_kwargs["dpi"] = dpi
-            fig.savefig(f"{output_path}.{fmt}", **save_kwargs)
+            save_rendered_figure(fig, f"{output_path}.{fmt}", **save_kwargs)
         plt.close()
 
     # ------------------------------------------------------------------

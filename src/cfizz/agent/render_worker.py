@@ -49,6 +49,7 @@ def run_worker(request_path: Path, result_path: Path, progress_path: Path) -> in
                 "success": bool(result.success),
                 "artifacts": list(result.artifacts),
                 "error": result.error,
+                "warnings": result.warnings,
                 "entrypoint": result.request.entrypoint if result.request else None,
             },
         )

@@ -243,7 +243,12 @@ function requireValidDatasetRegion() {
 
 const messages = {
   'zh-CN': {
-    subtitle:'对话式 Hi-C 可视化', loadDemo:'载入 FOXJ1 示例', undo:'撤销', redo:'重做', chat:'对话', dataApi:'数据与 API',
+    historyLanguageNote:'语言已切换；之前的对话保持原来的语言。',
+    publicationPreset:'出版版式', publicationPresetApplied:'已应用当前图支持的出版版式参数。',
+    layoutSettings:'版式与比较', comparisonPreset:'比较预设', loopPreset:'Loop 预设',
+    ariaWorkspace:'工作区', ariaPlanner:'选择对话理解 API', ariaProvider:'要配置的 API', ariaModel:'模型名称', ariaRegionMode:'绘图区域选择方式', ariaReference:'参考注释来源', ariaFigureAvailability:'图形可用状态', ariaFigureType:'选择图类型', ariaBasicFigures:'选择基础图形', ariaResolution:'选择共同分辨率', ariaRenderProgress:'预计绘图进度', ariaCloseHistory:'关闭历史版本', ariaFileCategories:'文件分类', ariaFileList:'文件列表',
+    contextTitle:'数据与可视化', contextManage:'管理数据', contextSelection:'当前选择', contextEmptyDetail:'导入数据后，Agent 会同步理解这里的文件与可用图形。', contextAnalysisFiles:'分析文件', contextAnalysisHint:'参与当前绘图规划', contextSelectedFiles:'已选择的文件', contextMatchHint:'按图形自动匹配输入', contextChooseFiles:'选择文件', contextNoFiles:'尚未选择文件', contextAvailableFigures:'可生成图形', contextFilterHint:'按当前数据筛选', contextDialogTitle:'选择分析文件', contextDialogHint:'先选择要参与分析的数据，系统会据此判断可以生成哪些图形。', contextSearch:'搜索', contextSearchPlaceholder:'输入文件名、样本或类型', contextSelectRecognized:'选择全部已识别', contextSelectVisible:'全选当前列表', contextName:'名称', contextType:'类型', contextSample:'样本', contextStatus:'状态', contextCancel:'取消', contextApply:'应用选择',
+    subtitle:'对话式 Hi-C 可视化', loadDemo:'载入 FOXJ1 示例', undo:'撤销', redo:'重做', chat:'对话', dataApi:'出图与设置',
     addDataStep:'添加数据源', regionSettingsStep:'设置绘图范围', localImportTitle:'从本机上传', localImportHint:'选择一个或多个数据文件，也可以保留文件夹结构整体上传。', chooseLocalFiles:'选择文件', chooseLocalFilesHint:'可多选', chooseLocalFolder:'选择文件夹', chooseLocalFolderHint:'保留目录结构', serverImportTitle:'使用服务器目录', serverImportHint:'适合管理员或已经通过 SFTP 上传的数据。', uploadPreparing:'正在准备上传……', uploadScanning:'上传完成，正在识别数据……', localUploadComplete:(count)=>`已上传 ${count} 个文件并加入当前工作区。`, localUploadSelection:(count,size)=>`共 ${count} 个文件 · ${size}`, localUploadFile:(index,total,name)=>`第 ${index}/${total} 个：${name}`, localUploadSkipped:(count)=>`已跳过 ${count} 个不支持的文件。`,
     figureReady:'可生成', figureNeedsData:'需补数据', figureWaitingData:'待导入数据', figureUnavailable:'暂不可用', figureAutoSelect:'将自动匹配已导入文件', figureMissingDetail:(value)=>`缺少：${value}`,
     speciesHuman:'人类', speciesMouse:'小鼠', builtInReference:'内置', userReference:'用户注释', referenceComplete:(release,count)=>`${release}${count ? ` · ${Number(count).toLocaleString('zh-CN')} 个基因` : ''}`, referenceUserAnnotation:(name)=>`已选择 ${name} · 请确认坐标版本一致`, referenceCoordinatesOnly:'坐标绘图可用 · 使用基因名时需导入匹配版本的 GTF/GFF', referenceCatalogUnavailable:'暂时无法读取参考注释目录。',
@@ -261,7 +266,12 @@ const messages = {
     completed:'绘图完成', failed:'绘图失败', elapsed:(n)=>`已用时 ${n}`, estimatedProgress:(n)=>`预计 ${n}%`, eta:(value)=>`预计还需 ${value}`, etaQueued:(value)=>`预计约 ${value} 后完成`, etaCalculating:'正在估算剩余时间', etaOverrun:'已超过初始预估，仍在计算', preparing:'正在准备数据与绘图参数……', current:'当前', figureEdit:'图形修改', extraInput:'（需额外输入）', tracksExcluded:'（不含已选轨道）'
   },
   en: {
-    subtitle:'Conversational Hi-C visualization', loadDemo:'Load FOXJ1 demo', undo:'Undo', redo:'Redo', chat:'Chat', dataApi:'Data & API',
+    historyLanguageNote:'Language changed. Earlier chat messages remain in their original language.',
+    publicationPreset:'Publication preset', publicationPresetApplied:'Applied the publication settings supported by this figure.',
+    layoutSettings:'Layout and comparison', comparisonPreset:'Comparison preset', loopPreset:'Loop preset',
+    ariaWorkspace:'Workspace', ariaPlanner:'Choose chat interpretation API', ariaProvider:'API provider to configure', ariaModel:'Model name', ariaRegionMode:'Figure region mode', ariaReference:'Reference annotation source', ariaFigureAvailability:'Figure availability', ariaFigureType:'Choose figure type', ariaBasicFigures:'Choose a basic figure', ariaResolution:'Choose shared resolution', ariaRenderProgress:'Estimated rendering progress', ariaCloseHistory:'Close version history', ariaFileCategories:'File categories', ariaFileList:'File list',
+    contextTitle:'Data & visualization', contextManage:'Manage data', contextSelection:'Current selection', contextEmptyDetail:'After importing data, the agent will track the files and available figure types here.', contextAnalysisFiles:'Analysis files', contextAnalysisHint:'Used in the current figure plan', contextSelectedFiles:'Selected files', contextMatchHint:'Inputs match the figure automatically', contextChooseFiles:'Choose files', contextNoFiles:'No files selected', contextAvailableFigures:'Available figures', contextFilterHint:'Filtered by current data', contextDialogTitle:'Choose analysis files', contextDialogHint:'Select data for analysis to see which figures can be built.', contextSearch:'Search', contextSearchPlaceholder:'File name, sample, or type', contextSelectRecognized:'Select all recognized', contextSelectVisible:'Select all visible', contextName:'Name', contextType:'Type', contextSample:'Sample', contextStatus:'Status', contextCancel:'Cancel', contextApply:'Apply selection',
+    subtitle:'Conversational Hi-C visualization', loadDemo:'Load FOXJ1 demo', undo:'Undo', redo:'Redo', chat:'Chat', dataApi:'Figure & settings',
     addDataStep:'Add a data source', regionSettingsStep:'Set the figure region', localImportTitle:'Upload from this computer', localImportHint:'Choose one or more data files, or upload a folder while preserving its structure.', chooseLocalFiles:'Choose files', chooseLocalFilesHint:'Multiple allowed', chooseLocalFolder:'Choose folder', chooseLocalFolderHint:'Keep folder structure', serverImportTitle:'Use a server directory', serverImportHint:'For administrators or data already uploaded with SFTP.', uploadPreparing:'Preparing upload…', uploadScanning:'Upload complete; identifying data…', localUploadComplete:(count)=>`${count} file${count === 1 ? '' : 's'} uploaded and added to this workspace.`, localUploadSelection:(count,size)=>`${count} file${count === 1 ? '' : 's'} · ${size}`, localUploadFile:(index,total,name)=>`File ${index}/${total}: ${name}`, localUploadSkipped:(count)=>`${count} unsupported file${count === 1 ? '' : 's'} skipped.`,
     figureReady:'Ready', figureNeedsData:'Needs data', figureWaitingData:'Import data first', figureUnavailable:'Unavailable', figureAutoSelect:'Matching imported files will be selected', figureMissingDetail:(value)=>`Missing: ${value}`,
     speciesHuman:'Human', speciesMouse:'Mouse', builtInReference:'Built in', userReference:'User annotation', referenceComplete:(release,count)=>`${release}${count ? ` · ${Number(count).toLocaleString('en')} genes` : ''}`, referenceUserAnnotation:(name)=>`Selected ${name} · confirm that its assembly matches`, referenceCoordinatesOnly:'Coordinate plotting is available · gene-name lookup requires a matching GTF/GFF', referenceCatalogUnavailable:'Could not load the reference annotation catalog.',
@@ -389,12 +399,14 @@ async function loadReferenceBuilds() {
   }
 }
 function applyLanguage(language) {
+  const previousLanguage = state.language;
   state.language = language;
   localStorage.setItem('cfizz-language', language);
   document.documentElement.lang = language;
   $('languageSelect').value = language;
   document.querySelectorAll('[data-i18n]').forEach(node => { node.textContent = t(node.dataset.i18n); });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(node => { node.placeholder = t(node.dataset.i18nPlaceholder); });
+  document.querySelectorAll('[data-i18n-aria]').forEach(node => { node.setAttribute('aria-label', t(node.dataset.i18nAria)); });
   if (!state.session) $('figureTitle').textContent = t('noFigure');
   if (!state.activeJob) $('statusText').textContent = t(state.session ? 'completed' : 'waiting');
   if (state.planners.length) applyPlannerCatalog({providers:state.planners, default_provider:state.provider}, state.provider);
@@ -411,35 +423,20 @@ function applyLanguage(language) {
     $('applyFigureType').hidden = true;
     $('applyFigureType').textContent = t('selectFigure');
   }
-  if (!$('previewQuality').hidden && $('figureImage').dataset.previewFormat === 'png') $('previewQuality').textContent = `${t('rasterPreview')} · ${state.previewVersionId || '—'}`;
-  if (state.session) updateHistory(state.session.history || []);
+  if (!$('previewQuality').hidden && ['png', 'svg'].includes($('figureImage').dataset.previewFormat)) $('previewQuality').textContent = `${t($('figureImage').dataset.previewFormat === 'svg' ? 'vectorPreview' : 'rasterPreview')} · ${state.previewVersionId || '—'}`;
+  if (state.session) {
+    updateHistory(state.session.history || []);
+    const spec = state.session.spec;
+    if (spec.analysis?.resolution === 'auto') $('resolutionLabel').textContent = t('resolutionAuto');
+    const titleType = state.figureTypes.find(item => Object.values(item.label_i18n || {}).includes(spec.title));
+    $('figureTitle').textContent = spec.metadata?.draft ? t('noFigure') : titleType ? contextFigureLabel(titleType) : spec.title;
+    if (!isDraftSession()) loadLayoutControls(state.session.session_id, state.session.version_id);
+  }
   updateDatasetRegionControl();
-  updateDatasetWorkspaceSummary();
   syncFigureTypeTrigger();
   if (state.activeJobInfo) updateRenderProgress(state.activeJobInfo);
   renderWorkspaceContext();
-}
-
-function updateDatasetWorkspaceSummary() {
-  const title = $('datasetWorkspaceTitle');
-  const meta = $('datasetWorkspaceMeta');
-  if (!title || !meta) return;
-  const sources = includedDatasetSources();
-  if (!state.datasetSources.length) {
-    title.textContent = t('dataWorkspaceEmpty');
-    meta.textContent = t('dataWorkspaceEmptyHint');
-    return;
-  }
-  if (!sources.length) {
-    title.textContent = t('dataWorkspaceReady', 0, state.datasetSources.length);
-    meta.textContent = t('noSourceSelected');
-    return;
-  }
-  const usable = sources.flatMap(source => (source.scan?.files || []).filter(file => file.usable));
-  const hic = usable.filter(file => file.role === 'hic').length;
-  const tracks = usable.filter(file => ['signal', 'gene_annotation', 'intervals'].includes(file.role)).length;
-  title.textContent = t('dataWorkspaceReady', sources.length, state.datasetSources.length);
-  meta.textContent = t('dataWorkspaceReadyHint', hic, tracks, usable.length);
+  if (previousLanguage !== language && $('messages')?.querySelector('.message.user')) addMessage('system', t('historyLanguageNote'), 'ui:language');
 }
 
 function syncFigureTypeTrigger() {
@@ -640,7 +637,8 @@ function updateSession(payload) {
   state.session = payload;
   const spec = payload.spec;
   const draft = Boolean((spec.metadata || {}).draft);
-  $('figureTitle').textContent = spec.title;
+  const titleType = state.figureTypes.find(item => Object.values(item.label_i18n || {}).includes(spec.title));
+  $('figureTitle').textContent = spec.metadata?.draft ? t('noFigure') : titleType ? contextFigureLabel(titleType) : spec.title;
   $('regionLabel').textContent = spec.figure_type === 'compartment_saddle'
     ? (state.language === 'en' ? 'Genome-wide aggregate' : '全基因组聚合')
     : `${spec.viewport.chrom}:${formatBp(spec.viewport.start)}–${formatBp(spec.viewport.end)}`;
@@ -651,6 +649,9 @@ function updateSession(payload) {
   $('versionLabel').textContent = payload.version_id;
   $('undoButton').disabled = !payload.can_undo;
   $('redoButton').disabled = !payload.can_redo;
+  $('publicationPreset').disabled = draft;
+  $('figureSettings').hidden = draft;
+  if (!draft) loadLayoutControls(payload.session_id, payload.version_id);
   if (draft) $('figureTypeSelect').value = '';
   else if (spec.figure_type) $('figureTypeSelect').value = spec.figure_type;
   updateFigureTypeHint();
@@ -669,6 +670,20 @@ function formatHistoryTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString(state.language, {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 }
+function localizedRevisionSummary(summary) {
+  if (state.language !== 'en') return summary || t('figureEdit');
+  if (!summary) return t('figureEdit');
+  if (summary === '创建图形') return 'Created figure';
+  if (summary === '重新绑定工作流数据') return 'Rebound workflow data';
+  if (summary === '使用聊天确认的数据生成 CFIZZ 图') return 'Built CFIZZ figure from chat-confirmed data';
+  const figureName = label => {
+    const item = state.figureTypes.find(value => value.label === label);
+    return item ? contextFigureLabel(item) : label;
+  };
+  if (summary.startsWith('使用所选文件生成 ')) return `Built ${figureName(summary.slice('使用所选文件生成 '.length))} from selected files`;
+  if (summary.startsWith('切换到 ')) return `Switched to ${figureName(summary.slice('切换到 '.length))}`;
+  return summary;
+}
 function updateHistory(history) {
   $('historyCount').textContent = String(history.length);
   $('historyButton').disabled = !state.sessionId || history.length === 0;
@@ -680,7 +695,7 @@ function updateHistory(history) {
     button.disabled = revision.current;
     button.innerHTML = `<span class="version"></span><span class="summary"></span><span class="time"></span>`;
     button.querySelector('.version').textContent = revision.version_id;
-    button.querySelector('.summary').textContent = revision.summary || t('figureEdit');
+    button.querySelector('.summary').textContent = revision.summary_i18n?.[state.language] || localizedRevisionSummary(revision.summary);
     button.querySelector('.time').textContent = formatHistoryTime(revision.created_at);
     button.addEventListener('click', () => restoreVersion(revision.version_id));
     list.appendChild(button);
@@ -758,9 +773,9 @@ function updateWorkflowReadiness() {
       ? `${t('workflowNeeds')}: ${(item.requires || []).join(state.language === 'en' ? ', ' : '、')}`
       : `${t('workflowNeeds')}: ${readiness.missing}`;
     if (action) action.textContent = readiness.ready ? t('useWorkflow') : t('missingData');
-    const description = state.language === 'en' ? item.description : `${item.description}。点击后复用当前数据。`;
+    const description = state.language === 'en' ? contextFigureDescription(item) : `${item.description}。点击后复用当前数据。`;
     row.title = readiness.ready ? description : `${description} ${state.language === 'en' ? `Missing: ${readiness.missing}` : `缺少：${readiness.missing}`}`;
-    row.setAttribute('aria-label', `${row.querySelector('strong')?.textContent || item.label}。${requirement?.textContent || ''}。${action?.textContent || ''}`);
+    row.setAttribute('aria-label', `${row.querySelector('strong')?.textContent || contextFigureLabel(item)}. ${requirement?.textContent || ''}. ${action?.textContent || ''}`);
   });
   updateDirectFigureReadiness();
   renderWorkspaceContext();
@@ -768,8 +783,8 @@ function updateWorkflowReadiness() {
 
 function contextCategoryLabels() {
   return state.language === 'en'
-    ? {basic_hic:'Basic Hi-C', comparison:'Comparison', compartment:'Compartment', tad:'TAD', loop:'Loop', pileup:'Aggregation', tracks:'Multi-omics tracks', differential:'Differential analysis'}
-    : {basic_hic:'基础 Hi-C', comparison:'样本对比', compartment:'Compartment', tad:'TAD', loop:'Loop', pileup:'聚合分析', tracks:'多组学轨道', differential:'差异分析'};
+    ? {basic_hic:'Basic Hi-C', comparison:'Comparison', compartment:'Compartment', tad:'TAD', loop:'Loop', tracks:'Multi-omics tracks', differential:'Altered-feature visualization'}
+    : {basic_hic:'基础 Hi-C', comparison:'样本对比', compartment:'Compartment', tad:'TAD', loop:'Loop', tracks:'多组学轨道', differential:'Altered-feature 可视化'};
 }
 
 function contextFigureLabel(item) {
@@ -777,22 +792,24 @@ function contextFigureLabel(item) {
   const labels = {
     hic_triangle:'Triangular Hi-C heatmap', hic_square:'Square Hi-C heatmap',
     hic_multi:'Two-sample square Hi-C comparison', hic_triangle_multi:'Two-sample triangular Hi-C comparison',
-    compartment:'A/B compartment', compartment_saddle:'Compartment saddle',
-    tad_insulation:'TAD boundary region',
-    tad_boundary_pileup:'TAD boundary pileup', loop_heatmap:'Loop heatmap', loop_apa:'Loop APA',
-    tad_multi:'Multi-sample TAD comparison', loop_multi:'Multi-sample loop comparison',
-    loop_apa_multi:'Multi-sample loop APA', tracks_integrated:'Integrated Hi-C multi-omics view', tracks_signal:'BigWig signal tracks',
-    tracks_genes:'Gene annotation tracks', tracks_intervals:'BED interval tracks', tracks_mixed:'Mixed genomic tracks',
-    compartment_diff_scatter:'Differential compartment scatter', tad_diff_stacked:'Differential TAD boundary classes',
-    loop_diff_stacked:'Differential loop classes', compartment_diff_region:'Differential compartment regions',
-    tad_diff_region:'Differential TAD regions', loop_diff_region:'Differential loop regions',
-    tad_diff_pileup:'Differential TAD boundary pileup', loop_diff_apa:'Differential loop APA',
+    compartment:'A/B compartment', compartment_multi:'Multi-sample compartment comparison',
+    tad_insulation:'TAD boundary region', tad_multi:'Multi-sample TAD comparison',
+    loop_heatmap:'Loop heatmap', loop_integrated:'Integrated loop-annotated heatmap',
+    loop_multi:'Multi-sample loop comparison', loop_integrated_multi:'Multi-sample integrated loop comparison',
+    tracks_integrated:'Integrated Hi-C multi-omics view', tracks_mixed:'Track-only view',
+    compartment_diff_region:'Altered compartment regions', tad_diff_region:'Altered TAD regions',
+    loop_diff_region:'Altered loop regions',
   };
   return labels[item.id] || item.label;
 }
+function contextFigureDescription(item) {
+  if (state.language !== 'en') return item.description || '';
+  const roles = Object.keys(item.input_contract?.roles || {}).map(datasetRoleLabel);
+  return `Build ${contextFigureLabel(item)}${roles.length ? ` from ${roles.join(', ')}` : ''}.`;
+}
 
 function contextFigureAvailability(item) {
-  if (!item?.ready) return {kind:'unavailable', label:state.language === 'en' ? 'Unavailable' : '尚未接入', detail:item?.description || ''};
+  if (!item?.ready) return {kind:'unavailable', label:state.language === 'en' ? 'Unavailable' : '尚未接入', detail:item ? contextFigureDescription(item) : ''};
   if (!state.datasetScan) return {kind:'missing', label:state.language === 'en' ? 'No data' : '等待数据', detail:state.language === 'en' ? 'Import data to check requirements.' : '导入数据后检查所需输入'};
   const contextPaths = contextSelectedDatasetPaths();
   if (!contextPaths.length) return {kind:'missing', label:state.language === 'en' ? 'Select files' : '请选择文件', detail:state.language === 'en' ? 'Add files to the analysis scope first.' : '请先把需要分析的文件加入选择'};
@@ -1194,7 +1211,7 @@ function renderContextFigureTree() {
       const button = document.createElement('button'); button.type = 'button';
       button.className = `context-figure-item ${availability.kind}${item.id === selectedType ? ' current' : ''}`;
       button.disabled = availability.kind === 'unavailable';
-      button.title = `${item.description || ''}${availability.detail ? `\n${availability.detail}` : ''}`;
+      button.title = `${contextFigureDescription(item)}${availability.detail ? `\n${availability.detail}` : ''}`;
       const copy = document.createElement('span'); copy.className = 'context-figure-item-copy';
       const name = document.createElement('strong'); name.textContent = contextFigureLabel(item);
       const detail = document.createElement('small');
@@ -1328,15 +1345,15 @@ function updateDirectFigureReadiness() {
     // their checked files.
     option.disabled = !item.ready;
     if (availability === 'ready' && !availabilityDetail) {
-      option.title = item.description;
+      option.title = contextFigureDescription(item);
     } else if (availability === 'ready') {
       option.title = state.language === 'en'
-        ? `${item.description} Requires ${figureRequirementText(item)}; matching imported files will be selected automatically.`
-        : `${item.description} 需要：${figureRequirementText(item)}；选择后将自动补齐已导入的匹配文件。`;
+        ? `${contextFigureDescription(item)} Requires ${figureRequirementText(item)}; matching imported files will be selected automatically.`
+        : `${contextFigureDescription(item)} 需要：${figureRequirementText(item)}；选择后将自动补齐已导入的匹配文件。`;
     } else if (availability === 'missing') {
-      option.title = `${item.description} ${state.language === 'en' ? `Missing: ${projectedReadiness.missing}` : `缺少：${projectedReadiness.missing}`}`;
+      option.title = `${contextFigureDescription(item)} ${state.language === 'en' ? `Missing: ${projectedReadiness.missing}` : `缺少：${projectedReadiness.missing}`}`;
     } else {
-      option.title = `${item.description} ${availabilityLabel}`;
+      option.title = `${contextFigureDescription(item)} ${availabilityLabel}`;
     }
   });
   select.title = select.selectedOptions[0]?.title || '';
@@ -1409,7 +1426,7 @@ function renderFigureTypeChoices() {
 }
 async function loadFigureTypes() {
   try {
-    const catalog = await api('/api/figure-types');
+    const catalog = await api(`/api/figure-types?language=${encodeURIComponent(state.language)}`);
     state.figureTypes = catalog.figure_types;
     const select = $('figureTypeSelect');
     // Conversation workflows (for example tracks_integrated) are rendered by
@@ -1421,11 +1438,11 @@ async function loadFigureTypes() {
       ? currentFigureType
       : selectable.has(select.value) ? select.value : '';
     select.replaceChildren();
-    const categories = ['basic_hic', 'comparison', 'compartment', 'tad', 'loop', 'pileup'];
+    const categories = ['basic_hic', 'comparison', 'compartment', 'tad', 'loop'];
     const categoryLabels = state.language === 'en'
-      ? {basic_hic:'Basic Hi-C', comparison:'Sample comparison', compartment:'Compartment', tad:'TAD', loop:'Loop', pileup:'Pileup'}
-      : {basic_hic:'基础 Hi-C', comparison:'样本对比', compartment:'Compartment', tad:'TAD', loop:'Loop', pileup:'聚合分析'};
-    const englishLabels = {hic_triangle:'Triangular Hi-C heatmap',hic_square:'Square Hi-C heatmap',hic_multi:'Two-sample square Hi-C comparison',hic_triangle_multi:'Two-sample triangular Hi-C comparison',compartment:'A/B compartment',compartment_saddle:'Compartment saddle',tad_insulation:'TAD boundary region',tad_boundary_pileup:'TAD boundary pileup',loop_heatmap:'Loop heatmap',loop_apa:'Loop APA'};
+      ? {basic_hic:'Basic Hi-C', comparison:'Sample comparison', compartment:'Compartment', tad:'TAD', loop:'Loop'}
+      : {basic_hic:'基础 Hi-C', comparison:'样本对比', compartment:'Compartment', tad:'TAD', loop:'Loop'};
+    const englishLabels = {hic_triangle:'Triangular Hi-C heatmap',hic_square:'Square Hi-C heatmap',hic_multi:'Two-sample square Hi-C comparison',hic_triangle_multi:'Two-sample triangular Hi-C comparison',compartment:'A/B compartment',tad_insulation:'TAD boundary region',loop_heatmap:'Loop heatmap',loop_integrated:'Integrated loop-annotated heatmap'};
     for (const category of categories) {
       const group = document.createElement('optgroup');
       group.label = categoryLabels[category];
@@ -1435,7 +1452,7 @@ async function loadFigureTypes() {
         const label = state.language === 'en' ? (englishLabels[item.id] || item.label) : item.label;
         option.textContent = item.ready ? label : `${label}${t('extraInput')}`;
         option.disabled = !item.ready;
-        option.title = item.ready ? item.description : `${item.description} 需要：${(item.requires || []).join('、')}`;
+        option.title = item.ready ? contextFigureDescription(item) : `${contextFigureDescription(item)} ${state.language === 'en' ? 'Requires' : '需要：'} ${(item.requires || []).join(state.language === 'en' ? ', ' : '、')}`;
         group.appendChild(option);
       }
       if (group.children.length) select.appendChild(group);
@@ -1445,12 +1462,16 @@ async function loadFigureTypes() {
     closeWorkflowConfigurator();
     const workflowList = $('workflowCatalog'); workflowList.replaceChildren();
     const workflowEnglish = {
-      hic_multi:'Two-sample Hi-C comparison',compartment_saddle:'Compartment saddle',tad_multi:'Multi-sample TAD comparison',tad_boundary_pileup:'TAD boundary pileup',loop_multi:'Multi-sample loop comparison',loop_apa_multi:'Multi-sample loop APA',tracks_integrated:'Integrated Hi-C multi-omics view',tracks_signal:'BigWig signal tracks',tracks_genes:'Gene annotation tracks',tracks_intervals:'BED interval tracks',tracks_mixed:'Mixed genomic tracks',compartment_diff_scatter:'Differential compartment scatter',tad_diff_stacked:'Differential TAD boundary classes',loop_diff_stacked:'Differential loop classes',compartment_diff_region:'Differential compartment regions',tad_diff_region:'Differential TAD regions',loop_diff_region:'Differential loop regions',tad_diff_pileup:'Differential TAD boundary pileup',loop_diff_apa:'Differential loop APA'
+      compartment_multi:'Multi-sample compartment comparison', tad_multi:'Multi-sample TAD comparison',
+      loop_multi:'Multi-sample loop comparison', loop_integrated_multi:'Multi-sample integrated loop comparison',
+      tracks_integrated:'Integrated Hi-C multi-omics view', tracks_mixed:'Track-only view',
+      compartment_diff_region:'Altered compartment regions', tad_diff_region:'Altered TAD regions',
+      loop_diff_region:'Altered loop regions'
     };
-    const workflowCategories = ['comparison','compartment','tad','loop','pileup','tracks','differential'];
+    const workflowCategories = ['comparison','compartment','tad','loop','tracks','differential'];
     const workflowCategoryLabels = state.language === 'en'
-      ? {comparison:'Comparison',compartment:'Compartment',tad:'TAD',loop:'Loop',pileup:'Pileup',tracks:'Tracks',differential:'Differential analysis'}
-      : {comparison:'样本对比',compartment:'Compartment',tad:'TAD',loop:'Loop',pileup:'聚合分析',tracks:'基因组轨道',differential:'差异分析'};
+      ? {comparison:'Comparison',compartment:'Compartment',tad:'TAD',loop:'Loop',tracks:'Tracks',differential:'Altered-feature visualization'}
+      : {comparison:'样本对比',compartment:'Compartment',tad:'TAD',loop:'Loop',tracks:'基因组轨道',differential:'Altered-feature 可视化'};
     for (const category of workflowCategories) {
       const items = state.figureTypes.filter(value => value.selection_mode === 'conversation' && value.category === category);
       if (!items.length) continue;
@@ -1470,7 +1491,7 @@ async function loadFigureTypes() {
         main.append(name, requirement);
         const action = document.createElement('em'); action.className = 'workflow-item-action'; action.textContent = t('useWorkflow');
         row.append(main, action);
-        row.title = state.language === 'en' ? item.description : `${item.description}。点击后复用当前数据。`;
+        row.title = state.language === 'en' ? contextFigureDescription(item) : `${item.description}。点击后复用当前数据。`;
         row.addEventListener('click', () => openWorkflowConfigurator(item, workflowEnglish[item.id] || item.label));
         groupItems.appendChild(row);
       }
@@ -1832,7 +1853,7 @@ async function startWorkflow(item, displayLabel, workflowPaths=selectedDatasetPa
         .map(source => source.label || source.path?.split(/[\\/]/).pop())
         .filter(Boolean);
       const sourceSummary = sourceNames.length ? sourceNames.join(state.language === 'en' ? ', ' : '、') : (state.language === 'en' ? 'the selected compatible inputs' : '已选兼容数据');
-      addMessage('assistant', `${t('workflowCreated')} ${displayLabel}。${state.language === 'en' ? `Using: ${sourceSummary}.` : `使用数据：${sourceSummary}。`}`, 'data:workflow');
+      addMessage('assistant', `${t('workflowCreated')} ${displayLabel}${state.language === 'en' ? '. ' : '。'}${state.language === 'en' ? `Using: ${sourceSummary}.` : `使用数据：${sourceSummary}。`}`, 'data:workflow');
       watchJob(payload.job);
     } catch (error) {
       hint.textContent = error.message;
@@ -1883,7 +1904,7 @@ async function startWorkflow(item, displayLabel, workflowPaths=selectedDatasetPa
     });
     const sourceNames = (payload.spec?.data_sources || []).map(source => source.label || source.path?.split(/[\\/]/).pop()).filter(Boolean);
     const sourceSummary = sourceNames.length ? sourceNames.join(state.language === 'en' ? ', ' : '、') : (state.language === 'en' ? 'the current compatible inputs' : '当前兼容数据');
-    addMessage('assistant', `${state.language === 'en' ? 'Started' : '已启动'} ${displayLabel}。${state.language === 'en' ? `Using: ${sourceSummary}.` : `使用数据：${sourceSummary}。`}`, 'ui:workflow');
+    addMessage('assistant', `${state.language === 'en' ? 'Started' : '已启动'} ${displayLabel}${state.language === 'en' ? '. ' : '。'}${state.language === 'en' ? `Using: ${sourceSummary}.` : `使用数据：${sourceSummary}。`}`, 'ui:workflow');
     updateSession(payload);
     watchJob(payload.job);
   } catch (error) {
@@ -1907,25 +1928,107 @@ function updateFigureTypeHint() {
       hic_multi:'Side-by-side square comparison of exactly two selected Hi-C samples.', hic_triangle_multi:'FOXJ1-style mirrored triangular comparison of exactly two selected Hi-C samples; tracks are optional.', compartment:'A/B compartment heatmap with the E1 track.',
       compartment_saddle:'A/B compartment interaction saddle plot.', tad_insulation:'Hi-C map with TAD/insulation annotations.', tad_boundary_pileup:'Aggregate signal around TAD boundaries.', loop_heatmap:'Hi-C map with loop calls.', loop_apa:'Aggregate peak analysis of loop calls.'
     };
-    $('figureTypeHint').textContent = state.language === 'en' ? (english[item.id] || item.description) : item.description;
+    $('figureTypeHint').textContent = state.language === 'en' ? (english[item.id] || contextFigureDescription(item)) : item.description;
   } else $('figureTypeHint').textContent = state.language === 'en' ? 'Choose a visualization to begin.' : '请选择要生成的图形。';
   syncFigureTypeTrigger();
 }
+function localizedApiError(detail, status) {
+  const code = Number.isInteger(status) ? ` (HTTP ${status})` : '';
+  const value = typeof detail === 'string' ? detail : '';
+  if (state.language !== 'en' || !/[\u3400-\u9fff]/.test(value)) return value || (state.language === 'en' ? `Request failed${code}.` : `请求失败${code}。`);
+  if (/已授权目录|未授权|授权/.test(value)) return 'This directory is not authorized. Authorize it and try again.';
+  if (/共同分辨率|分辨率/.test(value)) return 'The selected files do not share the requested resolution. Check the resolution and file selection.';
+  if (/找不到|不存在|没有找到/.test(value)) return 'The requested file, session, or resource was not found. Check the path or selection.';
+  if (/每个.*样本|配对|对应/.test(value)) return 'Each sample needs its matching companion file. Check the sample pairings.';
+  if (/缺少|至少需要|请选择/.test(value)) return 'Required input is missing. Check the selected files and figure requirements.';
+  if (/不支持|无效|不能/.test(value)) return 'The request contains an unsupported or invalid setting. Review the figure parameters.';
+  return `The server could not complete the request${code}. Review the selected files and settings.`;
+}
 async function api(path, options={}) {
-  const response = await fetch(path, {headers:{'Content-Type':'application/json'}, ...options});
+  const response = await fetch(path, {...options, headers:{'Content-Type':'application/json', 'Accept-Language':state.language, ...(options.headers || {})}});
   let data = {};
   try { data = await response.json(); } catch (_) { data = {}; }
   if (!response.ok) {
     const versionMismatch = response.status === 404 && path.includes('/workflow');
     const error = new Error(versionMismatch
       ? (state.language === 'en' ? 'The page is newer than the running server. Restart CFIZZ Agent, then refresh the page.' : '当前网页比正在运行的服务端新。请重启 CFIZZ Agent 服务，然后刷新页面。')
-      : (data.detail || `请求失败（HTTP ${response.status}）`));
+      : localizedApiError(data.detail, response.status));
     error.status = response.status;
+    error.originalDetail = data.detail;
     error.versionMismatch = versionMismatch;
     throw error;
   }
   return data;
 }
+async function loadLayoutControls(sessionId, versionId) {
+  const language = state.language;
+  try {
+    const data = await api(`/api/sessions/${sessionId}/parameters`);
+    if (state.session?.session_id !== sessionId || state.session?.version_id !== versionId || state.language !== language) return;
+    const labels = {
+      width_cm:['绘图区宽度 (cm)', 'Plot width (cm)'],
+      left_margin_cm:['左边距 (cm)', 'Left margin (cm)'],
+      right_margin_cm:['右边距 (cm)', 'Right margin (cm)'],
+      gap_cm:['轨道间距 (cm)', 'Track gap (cm)'],
+      font_size:['字体 (pt)', 'Font size (pt)'],
+    };
+    const container = $('layoutParameterControls');
+    container.replaceChildren();
+    for (const parameter of data.parameters.filter(item => item.target_kind === 'layout' && labels[item.parameter] && !item.read_only)) {
+      const label = document.createElement('label');
+      label.textContent = labels[parameter.parameter][language === 'en' ? 1 : 0];
+      const input = document.createElement('input');
+      input.type = 'number'; input.step = '0.1'; input.required = true;
+      input.min = parameter.minimum; input.max = parameter.maximum;
+      input.value = parameter.current_value ?? parameter.default_value;
+      input.addEventListener('change', async () => {
+        if (!input.reportValidity()) return;
+        input.disabled = true;
+        try {
+          const payload = await api(`/api/sessions/${sessionId}/parameters`, {
+            method:'POST', body:JSON.stringify({target_kind:'layout', parameter:parameter.parameter, value:Number(input.value), render:true})
+          });
+          updateSession(payload);
+          if (payload.job) watchJob(payload.job);
+        } catch(error) { input.disabled = false; addMessage('assistant', error.message, 'ui:layout'); }
+      });
+      label.append(input); container.append(label);
+    }
+    const smallMargins = data.parameters.some(item => item.target_kind === 'layout' && ['left_margin_cm','right_margin_cm'].includes(item.parameter) && Number(item.current_value) < 1);
+    $('marginNotice').hidden = !smallMargins;
+    $('marginNotice').textContent = language === 'en' ? 'Small margins may clip labels or colorbars. Increase the corresponding margin if content is cut off.' : '边距较小时标签或色条可能被裁切；若显示不全，请增大对应边距。';
+    const shared = data.parameters.find(item => item.parameter === 'shared_color_scale');
+    $('sharedScaleStatus').replaceChildren();
+    if (shared) {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.id = 'sharedColorScale';
+      input.checked = shared.current_value ?? shared.default_value;
+      label.append(input, document.createTextNode(language === 'en' ? ' Shared heatmap color scale' : ' 共享热图色标'));
+      $('sharedScaleStatus').append(label);
+      input.addEventListener('change', async () => {
+        input.disabled = true;
+        try {
+          const payload = await api(`/api/sessions/${sessionId}/parameters`, {
+            method:'POST', body:JSON.stringify({target_kind:'analysis', parameter:'shared_color_scale', value:input.checked, render:true})
+          });
+          updateSession(payload);
+          if (payload.job) watchJob(payload.job);
+        } catch(error) {
+          input.checked = !input.checked; input.disabled = false;
+          addMessage('assistant', error.message, 'ui:scale');
+        }
+      });
+    }
+    $('loopPreset').hidden = !['loop_multi','loop_diff_region','loop_integrated','loop_integrated_multi'].includes(data.figure_type);
+    const layers = (state.session.spec.panels || []).flatMap(panel => panel.layers || []);
+    const yTargets = new Set(data.parameters.filter(item => item.parameter === 'style.y_scale_group').map(item => item.target_id));
+    $('comparisonPreset').hidden = !(shared && layers.filter(layer => layer.kind === 'hic' && layer.visible !== false).length >= 2) && layers.filter(layer => yTargets.has(layer.id) && layer.visible !== false).length < 2;
+  } catch(error) {
+    if (state.session?.session_id === sessionId && state.session?.version_id === versionId) $('layoutParameterControls').textContent = error.message;
+  }
+}
+
 function formatUploadBytes(value) {
   const bytes = Math.max(0, Number(value) || 0);
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
@@ -1956,6 +2059,7 @@ function uploadLocalChunk(sessionId, uploadId, file, relativePath, start, end, o
     xhr.setRequestHeader('x-relative-path', encodeURIComponent(relativePath));
     xhr.setRequestHeader('x-file-size', String(file.size));
     xhr.setRequestHeader('x-chunk-offset', String(start));
+    xhr.setRequestHeader('Accept-Language', state.language);
     xhr.upload.addEventListener('progress', event => {
       if (event.lengthComputable) onProgress(Math.min(end - start, event.loaded));
     });
@@ -2094,7 +2198,7 @@ function applyPlannerCatalog(catalog, preferredProvider=null) {
     const label = state.language === 'en' && planner.id === 'local' ? 'Local rules' : planner.label;
     option.textContent = planner.available ? `${label}${planner.model ? ` · ${planner.model}` : ''}` : (state.language === 'en' ? `${label} (not configured)` : `${label}（未配置）`);
     option.disabled = !planner.available;
-    option.title = state.language === 'en' && !planner.available ? 'Not configured.' : (planner.reason || '');
+    option.title = state.language === 'en' ? (planner.available ? '' : 'Not configured.') : (planner.reason || '');
     select.appendChild(option);
   }
   const requested = preferredProvider || catalog.default_provider;
@@ -2109,7 +2213,11 @@ function updatePlannerDisplay() {
   const badge = $('plannerBadge');
   badge.textContent = planner.mode === 'ai-assisted' ? `AI · ${planner.label}` : t('localRules');
   badge.classList.toggle('ai', planner.mode === 'ai-assisted');
-  badge.title = planner.privacy || planner.reason || '';
+  badge.title = state.language === 'en'
+    ? (planner.mode === 'ai-assisted'
+      ? 'Only sanitized figure structure and current parameters are sent to the model; file paths and raw data stay local.'
+      : 'Local parsing; no data is sent to an external model.')
+    : (planner.privacy || planner.reason || '');
   $('plannerHint').textContent = planner.mode === 'ai-assisted'
     ? (state.language === 'en' ? `AI interpretation · ${planner.label} ${planner.model}` : `AI 理解 · ${planner.label} ${planner.model}`)
     : (state.language === 'en' ? 'Local rules support common commands only.' : '本地规则仅支持常用指令。');
@@ -2158,27 +2266,32 @@ async function watchJob(job) {
       if (current.status === 'cancelling') setStatus(t('cancelling'), 'running', t('stoppingRender'));
       updateRenderProgress(current);
       if (current.status === 'succeeded') {
+        if (current.warnings?.length) {
+          $('marginNotice').hidden = false;
+          $('marginNotice').textContent = state.language === 'en'
+            ? current.warnings.join(' ')
+            : '检测到标签或色条文字超出画布。请增大边距、减小字号或缩短标签。';
+          addMessage('assistant', $('marginNotice').textContent, 'render:layout-warning');
+        }
         const png = current.artifact_urls.find(path => path.endsWith('.png'));
         const svg = current.artifact_urls.find(path => path.endsWith('.svg'));
         const pdf = current.artifact_urls.find(path => path.endsWith('.pdf'));
-        if (!png) {
-          throw new Error(state.language === 'en'
-            ? 'The renderer reported success but returned no PNG artifact.'
-            : '绘图引擎报告成功，但没有返回 PNG 产物。');
-        }
-        $('figureImage').src = `${png}?t=${Date.now()}`;
-        $('figureImage').dataset.previewFormat = 'png';
+        const preview = png || svg;
+        if (!preview && !pdf) throw new Error(state.language === 'en' ? 'The renderer returned no figure artifact.' : '绘图引擎没有返回图形产物。');
+        if (preview) $('figureImage').src = `${preview}?t=${Date.now()}`;
+        else $('figureImage').removeAttribute('src');
+        $('figureImage').dataset.previewFormat = png ? 'png' : svg ? 'svg' : 'pdf';
         state.previewSessionId = current.session_id;
         state.previewVersionId = current.version_id;
-        $('figureImage').hidden = false;
-        $('figurePreviewFrame').hidden = false;
-        $('figureZoomControl').hidden = false;
-        $('emptyState').hidden = true;
-        $('canvas').classList.remove('empty');
-        $('previewQuality').textContent = `${t('rasterPreview')} · ${current.version_id}`;
-        $('previewQuality').hidden = false;
+        $('figureImage').hidden = !preview;
+        $('figurePreviewFrame').hidden = !preview;
+        $('figureZoomControl').hidden = !preview;
+        $('emptyState').hidden = Boolean(preview);
+        $('canvas').classList.toggle('empty', !preview);
+        $('previewQuality').textContent = preview ? `${t(png ? 'rasterPreview' : 'vectorPreview')} · ${current.version_id}` : '';
+        $('previewQuality').hidden = !preview;
         if (svg) { $('svgDownload').href=svg; $('svgDownload').classList.remove('disabled'); }
-        $('pngDownload').href=png; $('pngDownload').classList.remove('disabled');
+        if (png) { $('pngDownload').href=png; $('pngDownload').classList.remove('disabled'); }
         if (pdf) { $('pdfDownload').href=pdf; $('pdfDownload').classList.remove('disabled'); }
         setStatus(t('completed'), 'success');
         $('canvas').classList.remove('just-completed'); void $('canvas').offsetWidth; $('canvas').classList.add('just-completed');
@@ -2189,7 +2302,7 @@ async function watchJob(job) {
       }
       if (current.status === 'failed') {
         setStatus(t('failed'), 'failed');
-        addMessage('assistant', current.error);
+        addMessage('assistant', localizedApiError(current.error));
         markPreviousPreview();
         state.activeJob=null;
         state.activeJobInfo=null;
@@ -2237,7 +2350,7 @@ async function cancelActiveRender() {
 $('cancelRender').addEventListener('click', cancelActiveRender);
 $('chatTab').addEventListener('click', () => switchSidebar('chat'));
 $('settingsTab').addEventListener('click', () => switchSidebar('settings'));
-$('openDataDialog').addEventListener('click', openDataManagementDialog);
+$('openContextDataDialog').addEventListener('click', openDataManagementDialog);
 $('chooseLocalFiles').addEventListener('click', () => $('localDatasetFiles').click());
 $('chooseLocalFolder').addEventListener('click', () => $('localDatasetFolder').click());
 $('localDatasetFiles').addEventListener('change', async event => {
@@ -2281,16 +2394,16 @@ async function restoreVersion(versionId) {
   if (!state.sessionId) return;
   try {
     $('historyPanel').hidden = true;
-    setStatus(`正在恢复 ${versionId}`, 'running', '正在载入历史参数并重新生成图形……');
+    setStatus(state.language === 'en' ? `Restoring ${versionId}` : `正在恢复 ${versionId}`, 'running', state.language === 'en' ? 'Loading the saved settings and rendering again…' : '正在载入历史参数并重新生成图形……');
     const payload = await api(`/api/sessions/${state.sessionId}/restore/${versionId}`, {method:'POST'});
     updateSession(payload);
-    addMessage('assistant', `已恢复到 ${versionId}：${payload.history.find(item => item.current)?.summary || '历史版本'}。`);
+    addMessage('assistant', state.language === 'en' ? `Restored ${versionId}.` : `已恢复到 ${versionId}：${payload.history.find(item => item.current)?.summary || '历史版本'}。`);
     watchJob(payload.job);
-  } catch(error) { setStatus('恢复失败', 'failed'); addMessage('assistant', error.message); }
+  } catch(error) { setStatus(state.language === 'en' ? 'Restore failed' : '恢复失败', 'failed'); addMessage('assistant', error.message); }
 }
 $('demoButton').addEventListener('click', async () => {
   try {
-    setStatus('正在载入示例','running','正在读取 FOXJ1 示例数据并建立第一版图形……');
+    setStatus(state.language === 'en' ? 'Loading example' : '正在载入示例','running',state.language === 'en' ? 'Reading FOXJ1 example data and building the first figure…' : '正在读取 FOXJ1 示例数据并建立第一版图形……');
     const payload = await api('/api/sessions/demo', {method:'POST', body:JSON.stringify({session_id:'foxj1_web'})});
     state.sessionId=payload.session_id; updateSession(payload);
     $('chatInput').disabled=false; $('chatForm').querySelector('button').disabled=false;
@@ -2298,7 +2411,7 @@ $('demoButton').addEventListener('click', async () => {
       ? 'The FOXJ1 multi-omics example is ready. You can now adjust its region, tracks, or visual style in this chat.'
       : 'FOXJ1 多组学示例已载入。现在可以在对话中调整区域、轨道或视觉样式。');
     watchJob(payload.job);
-  } catch(error) { setStatus('载入失败'); addMessage('assistant', error.message); }
+  } catch(error) { setStatus(state.language === 'en' ? 'Load failed' : '载入失败'); addMessage('assistant', error.message); }
 });
 $('dataForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -2743,7 +2856,6 @@ function renderDatasetSourceShelf() {
     card.append(main, actions);
     list.appendChild(card);
   }
-  updateDatasetWorkspaceSummary();
 }
 function appendDatasetNotices(scan) {
   $('datasetResults').querySelectorAll('.dataset-notices').forEach(node => node.remove());
@@ -2792,8 +2904,7 @@ function renderCombinedDatasetWorkspace(focusedSource=null, fillMinimum=false) {
     $('workflowActionHint').hidden = true;
     updateWorkflowReadiness();
     renderDatasetSourceShelf();
-    updateDatasetWorkspaceSummary();
-    renderReferenceBuilds();
+      renderReferenceBuilds();
     return;
   }
   const focus = focusedSource && sources.includes(focusedSource)
@@ -2836,7 +2947,6 @@ function renderCombinedDatasetWorkspace(focusedSource=null, fillMinimum=false) {
   }
   updateDatasetSelectionSummary();
   renderDatasetSourceShelf();
-  updateDatasetWorkspaceSummary();
 }
 function displayDatasetSource(source, announce=false, fillMinimum=false) {
   if (!source) return;
@@ -2889,7 +2999,6 @@ function clearDatasetWorkspace() {
   updateWorkflowReadiness();
   renderDatasetSourceShelf();
   updateDatasetRegionControl();
-  updateDatasetWorkspaceSummary();
   renderReferenceBuilds();
 }
 function removeDatasetSource(key) {
@@ -3426,11 +3535,11 @@ $('chatForm').addEventListener('submit', async (event) => {
     $('chatInput').value=''; addMessage('user',message);
     const workspaceContext = workspaceContextForChat();
     const datasetSelection = datasetSelectionForChat();
-    let payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,workspace_context:workspaceContext,dataset_selection:datasetSelection})});
+    let payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,language:state.language,workspace_context:workspaceContext,dataset_selection:datasetSelection})});
     if(payload.intent.requires_confirmation && !payload.job) {
-      const accepted=window.confirm(`${payload.intent.reply}\n\n这是科学参数修改，是否继续？`);
-      if(accepted) payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,workspace_context:workspaceContext,dataset_selection:datasetSelection,confirm_scientific_change:true})});
-      else { addMessage('assistant','已取消修改。'); return; }
+      const accepted=window.confirm(`${payload.intent.reply}\n\n${state.language === 'en' ? 'This changes a scientific parameter. Continue?' : '这是科学参数修改，是否继续？'}`);
+      if(accepted) payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,language:state.language,workspace_context:workspaceContext,dataset_selection:datasetSelection,confirm_scientific_change:true})});
+      else { addMessage('assistant',state.language === 'en' ? 'Change cancelled.' : '已取消修改。'); return; }
     }
     addMessage('assistant',payload.intent.reply,payload.intent.planner); updateSession(payload); watchJob(payload.job);
   } catch(error) { addMessage('assistant',error.message, 'system:chat'); }
@@ -3442,11 +3551,34 @@ $('chatInput').addEventListener('keydown', (event) => {
   $('chatForm').requestSubmit();
 });
 async function historyAction(action) {
-  try { const payload=await api(`/api/sessions/${state.sessionId}/${action}`,{method:'POST'}); updateSession(payload); addMessage('assistant',action==='undo'?'已撤销到上一版。':'已恢复下一版。'); watchJob(payload.job); } catch(error){ addMessage('assistant',error.message); }
+  try {
+    const payload = await api(`/api/sessions/${state.sessionId}/${action}`, {method:'POST'});
+    updateSession(payload);
+    addMessage('assistant', state.language === 'en'
+      ? (action === 'undo' ? 'Restored the previous version.' : 'Restored the next version.')
+      : (action === 'undo' ? '已撤销到上一版。' : '已恢复下一版。'));
+    watchJob(payload.job);
+  } catch(error) { addMessage('assistant', error.message); }
 }
 $('undoButton').addEventListener('click',()=>historyAction('undo'));
 $('redoButton').addEventListener('click',()=>historyAction('redo'));
-$('openContextDataDialog').addEventListener('click', openDataManagementDialog);
+async function applyFigurePreset(buttonId, englishMessage, chineseMessage) {
+  if (!state.sessionId || isDraftSession()) return;
+  const button = $(buttonId);
+  button.disabled = true;
+  try {
+    const payload = await api(`/api/sessions/${state.sessionId}/chat`, {
+      method:'POST', body:JSON.stringify({message:state.language === 'en' ? englishMessage : chineseMessage, provider:'local', language:state.language, render:true})
+    });
+    updateSession(payload);
+    addMessage('assistant', payload.intent.reply, 'ui:preset');
+    if (payload.job) watchJob(payload.job);
+  } catch(error) { addMessage('assistant', error.message, 'ui:preset'); }
+  finally { button.disabled = isDraftSession(); }
+}
+$('publicationPreset').addEventListener('click', () => applyFigurePreset('publicationPreset', 'publication-ready', '出版预设'));
+$('comparisonPreset').addEventListener('click', () => applyFigurePreset('comparisonPreset', 'comparison preset', '比较预设'));
+$('loopPreset').addEventListener('click', () => applyFigurePreset('loopPreset', 'loop preset', 'Loop 预设'));
 $('openContextFileDialog').addEventListener('click', openContextFilePicker);
 $('contextPickerSearch').addEventListener('input', renderContextFilePicker);
 $('contextPickerRecommend').addEventListener('click', () => {

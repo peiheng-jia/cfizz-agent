@@ -173,27 +173,29 @@ class PlannerTests(unittest.TestCase):
             ]
             self.assertEqual(len(keys), len(set(keys)), figure["figure_type"])
 
-        scatter = next(
-            item for item in catalog
-            if item["figure_type"] == "compartment_diff_scatter"
-        )
-        scatter_names = {item["parameter"] for item in scatter["parameters"]}
-        self.assertIn("workflow_options.point_size", scatter_names)
-        self.assertIn("workflow_options.width_cm", scatter_names)
+        loop = next(item for item in catalog if item["figure_type"] == "loop_integrated")
+        loop_names = {item["parameter"] for item in loop["parameters"]}
+        self.assertIn("workflow_options.loop_size", loop_names)
+        self.assertIn("workflow_options.loop_color", loop_names)
+
+    def test_export_formats_parameter_compiles_to_renderer_spec(self):
+        catalog = ParameterCatalog(load_spec())
+        entry = next(item for item in catalog.model_catalog() if item["target_kind"] == "export" and item["parameter"] == "formats")
+        self.assertEqual(entry["current_value"], ["svg", "png"])
+        operation, scientific = catalog.compile(ParameterEdit(target_kind="export", parameter="formats", value=["pdf"]))
+        self.assertEqual(operation["value"], ["pdf"])
+        self.assertFalse(scientific)
+        with self.assertRaises(ValueError):
+            catalog.compile(ParameterEdit(target_kind="export", parameter="formats", value=["eps"]))
 
     def test_workflow_validation_is_driven_by_the_registry_and_allows_auto_reset(self):
-        names = workflow_parameter_names("tad_diff_stacked")
-        self.assertIn("stable_color", names)
-        self.assertIn("window_mult", names)
-        self.assertEqual(
-            validate_workflow_options(
-                "tad_diff_stacked",
-                {"stable_color": "#123456", "window_mult": 50},
-            ),
-            {"stable_color": "#123456", "window_mult": 50},
-        )
+        names = workflow_parameter_names("loop_integrated")
+        self.assertIn("loop_color", names)
+        self.assertIn("loop_size", names)
+        self.assertEqual(validate_workflow_options("loop_integrated", {"loop_color": "#123456"}), {"loop_color": "#123456"})
+        self.assertEqual(validate_workflow_options("loop_integrated_multi", {"triangle_ratio": 0.8}), {"triangle_ratio": 0.8})
         with self.assertRaisesRegex(ValueError, "不支持工作流参数"):
-            validate_workflow_options("tad_diff_stacked", {"unknown": 1})
+            validate_workflow_options("loop_integrated", {"unknown": 1})
 
         spec = load_spec()
         spec["figure_type"] = "hic_multi"
@@ -276,30 +278,8 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(result.patch["operations"][0]["value"], 8.4)
         self.assertNotIn("triangle_ratio", json.dumps(result.patch, ensure_ascii=False))
 
-    def test_compartment_diff_palette_is_exposed_and_applied_locally(self):
-        spec = load_spec()
-        spec["figure_type"] = "compartment_diff_scatter"
-        spec["workflow_options"] = {}
-        parameters = {
-            item["parameter"] for item in ParameterCatalog(spec).model_catalog()
-            if item["target_kind"] == "figure"
-        }
-        expected = {
-            "workflow_options.stable_a_color",
-            "workflow_options.stable_b_color",
-            "workflow_options.a_to_b_color",
-            "workflow_options.b_to_a_color",
-            "workflow_options.control_density_color",
-            "workflow_options.treatment_density_color",
-        }
-        self.assertTrue(expected.issubset(parameters))
-
-        result = RuleFirstPlanner(NeverAiPlanner()).interpret("你推荐一套吧", spec)
-        self.assertEqual(result.action, "patch")
-        self.assertEqual(
-            {operation["field"] for operation in result.patch["operations"]},
-            expected,
-        )
+    def test_retired_compartment_palette_is_not_exposed(self):
+        self.assertFalse(workflow_parameter_names("compartment_diff_scatter"))
 
     def test_generic_parameter_edit_can_increase_current_value(self):
         output = PlannerOutput(
@@ -367,6 +347,23 @@ class PlannerTests(unittest.TestCase):
                     target_kind="analysis", parameter="resolution", value=1_000_000_000
                 )],
             ), load_spec())
+
+    def test_visual_parameter_clamp_reply_uses_requested_language(self):
+        output = PlannerOutput(
+            action="patch", reply="Increase the font size.",
+            parameter_edits=[ParameterEdit(target_kind="layout", parameter="font_size", value=99)],
+        )
+        result = compile_plan(output, load_spec(), language="en")
+        self.assertEqual(result.patch["operations"][0]["value"], 24)
+        self.assertIn("applied 24", result.reply)
+        self.assertNotIn("实际应用", result.reply)
+
+    def test_local_shortcut_reply_uses_requested_language(self):
+        registry = build_planner_registry_from_env()
+        planner = registry.get("local")
+        result = planner.interpret("undo", load_spec(), workspace_context={"language": "en"})
+        self.assertEqual(result.action, "undo")
+        self.assertEqual(result.reply, "Restoring the previous figure version.")
 
     def test_generic_scientific_parameter_still_requires_confirmation(self):
         output = PlannerOutput(
@@ -493,6 +490,20 @@ class PlannerTests(unittest.TestCase):
         self.assertNotIn("demo/data", request)
         self.assertNotIn("E:\\private", request)
         self.assertIn("recent_dialogue", request)
+
+    def test_model_reply_language_follows_request(self):
+        output = PlannerOutput(action="answer", reply="Two tracks are selected.", edits=[])
+        openai_client = FakeClient(output)
+        OpenAIPlanner(client=openai_client, model="test-model").interpret(
+            "What is selected?", load_spec(), workspace_context={"language": "en"},
+        )
+        self.assertIn("requested language is English", openai_client.responses.call["input"][0]["content"])
+
+        deepseek_client = FakeDeepSeekClient(output)
+        DeepSeekPlanner(client=deepseek_client, model="test-model").interpret(
+            "What is selected?", load_spec(), workspace_context={"language": "en"},
+        )
+        self.assertIn("requested language is English", deepseek_client.chat.completions.call["messages"][0]["content"])
 
     def test_openai_planner_receives_path_free_workspace_inventory(self):
         output = PlannerOutput(action="answer", reply="两个 BigWig 已导入并选中。", edits=[])
@@ -683,7 +694,7 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(result.planner, "fake:ai")
         self.assertEqual(result.patch["operations"][0]["target_id"], "annotation_panel")
 
-    def test_known_font_request_bypasses_ai_and_uses_renderer_parameter(self):
+    def test_known_font_request_bypasses_ai_and_uses_layout_parameter(self):
         class InvalidAi:
             def interpret(self, message, spec, history=None):
                 raise AssertionError("确定的字体请求不应调用 AI")
@@ -691,14 +702,9 @@ class PlannerTests(unittest.TestCase):
             def status(self):
                 return {"mode": "ai-assisted", "provider": "deepseek", "model": "test"}
 
-        spec = load_spec()
-        spec["figure_type"] = "compartment_diff_scatter"
-        spec["workflow_options"] = {"font_size": 6}
-        result = RuleFirstPlanner(InvalidAi()).interpret("字体换到2pt", spec)
+        result = RuleFirstPlanner(InvalidAi()).interpret("字体换到2pt", load_spec())
         self.assertEqual(result.action, "patch")
-        self.assertEqual(result.patch["operations"][0]["field"], "workflow_options.font_size")
-        self.assertEqual(result.patch["operations"][0]["value"], 3.0)
-        self.assertNotIn("安全校验", result.reply)
+        self.assertEqual(result.patch["operations"][0]["field"], "font_size")
 
     def test_ai_validation_failure_reports_exact_parameter_error(self):
         class InvalidAi:

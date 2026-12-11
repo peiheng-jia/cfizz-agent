@@ -4,6 +4,8 @@ Heatmap visualization module.
 Functions for plotting Hi-C contact matrices.
 """
 
+from cfizz.viz.render_options import save_rendered_figure, shared_color_scale
+
 import os
 import numpy as np
 import matplotlib.pyplot as plt
@@ -237,7 +239,7 @@ def plot_heatmap(
     
     # Save if path provided
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig
 
@@ -563,7 +565,9 @@ def plot_multi_heatmap(
     
     # Merge all non-zero values from all matrices to calculate global range
     all_values = np.concatenate([M[np.nonzero(M)] for M in matrices if M is not None])
+    requested_min, requested_max = vmin, vmax
     vmin, vmax = get_matrix_range(all_values, vmin, vmax)
+    mappables = []
     
     # Plot subplots
     for i, M in enumerate(matrices):
@@ -582,6 +586,8 @@ def plot_multi_heatmap(
         else:
             M = np.ma.masked_invalid(M)
         
+        if not shared_color_scale():
+            vmin, vmax = get_matrix_range(M.compressed(), requested_min, requested_max)
         # Plot heatmap
         if color_scale == 'log':
             sc = ax.imshow(M, cmap=cmap, aspect='auto', interpolation='none',
@@ -590,6 +596,7 @@ def plot_multi_heatmap(
             sc = ax.imshow(M, cmap=cmap, aspect='auto', interpolation='none',
                           vmin=vmin, vmax=vmax)
         
+        mappables.append(sc)
         # Set axes
         xmin, xmax, ymin, ymax = setup_axes(ax)
         
@@ -602,25 +609,23 @@ def plot_multi_heatmap(
         if i == 0 and all(v is not None for v in [start_pos, end_pos, chrom]):
             add_coordinate_labels(ax, xmin, xmax, ymin, ymax, start_pos, end_pos, chrom, fontsize=5)
     
-    # Add shared colorbar
-    setup_colorbar(
-        fig=fig,
-        sc=sc,
-        vmin=vmin,
-        vmax=vmax,
-        balance=balance,
-        color_scale=color_scale,
-        colorbar_left=layout['colorbar_left'],
-        colorbar_bottom=0.75,
-        colorbar_width=layout['colorbar_width_relative'],
-        colorbar_height=0.15,
-        label_fontsize=6,
-        tick_fontsize=5
-    )
-    
+    for index, mappable in enumerate(mappables[:1] if shared_color_scale() else mappables):
+        setup_colorbar(
+            fig=fig, sc=mappable,
+            vmin=mappable.norm.vmin, vmax=mappable.norm.vmax,
+            balance=balance, color_scale=color_scale,
+            colorbar_left=layout['colorbar_left'],
+            colorbar_bottom=0.75 if shared_color_scale() else 0.1 + index * 0.8 / len(mappables),
+            colorbar_width=layout['colorbar_width_relative'],
+            colorbar_height=0.15 if shared_color_scale() else min(0.15, 0.5 / len(mappables)),
+            label_fontsize=6, tick_fontsize=5,
+        )
+        if not shared_color_scale() and sample_names:
+            fig.axes[-1].set_title(sample_names[index], fontsize=5)
+
     # Save if path provided
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig
 
@@ -722,6 +727,6 @@ def plot_oe_heatmap(
     
     # Save if path provided
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig

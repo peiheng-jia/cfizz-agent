@@ -33,6 +33,7 @@ class RenderOutcome:
     success: bool
     artifacts: List[str]
     error: Optional[str] = None
+    warnings: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -46,6 +47,7 @@ class RenderJob:
     finished_at: Optional[str] = None
     artifacts: List[str] = field(default_factory=list)
     error: Optional[str] = None
+    warnings: List[str] = field(default_factory=list)
     figure_type: str = ""
     stage: str = "queued"
     progress: int = 0
@@ -226,6 +228,7 @@ class RenderJobManager:
                     stage="completed",
                     progress=100,
                     artifacts=list(result.artifacts),
+                    warnings=getattr(result, "warnings", []),
                     finished_at=self._now(),
                 )
                 self._record_duration(job_id)

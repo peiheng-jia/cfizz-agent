@@ -5,6 +5,8 @@
 快速、简单、高效的基因组轨道可视化
 """
 
+from cfizz.viz.render_options import save_rendered_figure, base_font_size
+
 from dataclasses import dataclass
 from typing import Dict, Any, Optional, List, Union
 import logging
@@ -58,6 +60,7 @@ class TrackConfig:
     labels: bool = True
     fontsize: int = 5
     name: Optional[str] = None  # 自定义track名称
+    y_scale_group: Optional[str] = None
 
     # GTF-specific parameters (following pyGenomeTracks design)
     gtf_style: str = 'flybase'  # 'flybase' | 'UCSC' | 'tssarrow' | 'exonarrows'
@@ -89,6 +92,7 @@ class SimpleTrack:
         # 确保file_path是字符串
         self.file_path = str(file_path)
         self.track_type = track_type
+        kwargs.setdefault('fontsize', base_font_size())
         self.config = TrackConfig(
             file=self.file_path,
             type=track_type,
@@ -921,7 +925,7 @@ def plot_bw_tracks(
     # 3. 设置matplotlib参数
     # 使用Arial字体，5pt
     plt.rcParams['font.family'] = 'Arial'
-    plt.rcParams['font.size'] = 5
+    plt.rcParams['font.size'] = base_font_size()
 
     # 3. 创建subplot
     # 使用add_axes精确控制axes位置和大小，实现100%精确的尺寸控制
@@ -969,7 +973,7 @@ def plot_bw_tracks(
             1.02,  # 右侧偏移
             0.5,   # 垂直居中（相对于axes）
             track_name,
-            fontsize=5,
+            fontsize=base_font_size(),
             ha='left',  # 左对齐
             va='center',  # 垂直居中
             transform=ax.transAxes  # 使用axes相对坐标
@@ -1031,7 +1035,7 @@ def plot_bw_tracks(
 
             # 设置y轴刻度 - 只显示最小值和最大值位置的刻度线
             ax.set_yticks([new_min, new_max])  # 只在最小值和最大值位置显示刻度线
-            ax.tick_params(axis='y', which='major', length=3, labelsize=5, left=True, labelleft=False)
+            ax.tick_params(axis='y', which='major', length=3, labelsize=base_font_size(), left=True, labelleft=False)
             # 隐藏默认刻度标签，使用手动黑色标签（带偏移量）
 
             # 手动添加y轴标签（黑色）- 最小值向上移，最大值向下移
@@ -1046,7 +1050,7 @@ def plot_bw_tracks(
                 label_y_min,
                 format_y_axis_value(new_min),  # 使用智能格式化函数
                 ha='right', va='center',
-                fontsize=5,
+                fontsize=base_font_size(),
                 color='black',  # 黑色显示手动标签
                 transform=ax.get_yaxis_transform()
             )
@@ -1058,7 +1062,7 @@ def plot_bw_tracks(
                 label_y_max,
                 format_y_axis_value(new_max),  # 使用智能格式化函数
                 ha='right', va='center',
-                fontsize=5,
+                fontsize=base_font_size(),
                 color='black',  # 黑色显示手动标签
                 transform=ax.get_yaxis_transform()
             )
@@ -1084,7 +1088,7 @@ def plot_bw_tracks(
                 start_pos=region.start,
                 end_pos=region.end,
                 chrom=region.chrom,
-                fontsize=5,
+                fontsize=base_font_size(),
                 offset_ratio=0.2  # x轴独立偏移量：2%
             )
 
@@ -1099,18 +1103,18 @@ def plot_bw_tracks(
         # 保存为PNG格式（高分辨率）
         png_path = output_path.with_suffix('.png')
         # 使用bbox_inches=None保持精确的尺寸控制
-        plt.savefig(png_path, dpi=dpi, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), png_path, dpi=dpi, bbox_inches=None)
         print(f"✓ Saved PNG: {png_path}")
 
         # 保存为SVG格式（矢量格式）
         svg_path = output_path.with_suffix('.svg')
-        plt.savefig(svg_path, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), svg_path, bbox_inches=None)
         print(f"✓ Saved SVG: {svg_path}")
 
         # Vector PDF export uses the exact same CFIZZ figure and axes.  This is
         # an additional serialization format, not a second plotting path.
         pdf_path = output_path.with_suffix('.pdf')
-        plt.savefig(pdf_path, format='pdf', bbox_inches=None)
+        save_rendered_figure(plt.gcf(), pdf_path, format='pdf', bbox_inches=None)
         print(f"✓ Saved PDF: {pdf_path}")
 
         plt.close()
@@ -1203,7 +1207,7 @@ def plot_gtf_tracks(
 
     # 3. 设置matplotlib参数
     plt.rcParams['font.family'] = 'Arial'
-    plt.rcParams['font.size'] = 5
+    plt.rcParams['font.size'] = base_font_size()
 
     # 4. 创建subplot
     cm_to_inch = 1 / 2.54
@@ -1260,7 +1264,7 @@ def plot_gtf_tracks(
                     offset,  # 横向偏移
                     vertical,  # 垂直位置
                     track_name,
-                    fontsize=5,
+                    fontsize=base_font_size(),
                     ha='left',
                     va='center',
                     transform=ax.transAxes
@@ -1283,7 +1287,7 @@ def plot_gtf_tracks(
         start_pos=region.start,
         end_pos=region.end,
         chrom=region.chrom,
-        fontsize=5,
+        fontsize=base_font_size(),
         offset_ratio=0.2
     )
 
@@ -1294,12 +1298,12 @@ def plot_gtf_tracks(
 
         # 保存为PNG格式
         png_path = output_path.with_suffix('.png')
-        plt.savefig(png_path, dpi=dpi, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), png_path, dpi=dpi, bbox_inches=None)
         print(f"✓ Saved PNG: {png_path}")
 
         # 保存为SVG格式（矢量格式）
         svg_path = output_path.with_suffix('.svg')
-        plt.savefig(svg_path, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), svg_path, bbox_inches=None)
         print(f"✓ Saved SVG: {svg_path}")
 
         plt.close()
@@ -1353,7 +1357,7 @@ def plot_bed_tracks(
 
     # 3. 设置matplotlib参数
     plt.rcParams['font.family'] = 'Arial'
-    plt.rcParams['font.size'] = 5
+    plt.rcParams['font.size'] = base_font_size()
 
     # 4. 创建subplot
     cm_to_inch = 1 / 2.54
@@ -1411,7 +1415,7 @@ def plot_bed_tracks(
             1.02,  # 右侧偏移
             0.5,   # 垂直居中（相对于axes）
             track_name,
-            fontsize=5,
+            fontsize=base_font_size(),
             ha='left',
             va='center',
             transform=ax.transAxes
@@ -1434,7 +1438,7 @@ def plot_bed_tracks(
         start_pos=region.start,
         end_pos=region.end,
         chrom=region.chrom,
-        fontsize=5,
+        fontsize=base_font_size(),
         offset_ratio=0.2
     )
 
@@ -1445,12 +1449,12 @@ def plot_bed_tracks(
 
         # 保存为PNG格式
         png_path = output_path.with_suffix('.png')
-        plt.savefig(png_path, dpi=dpi, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), png_path, dpi=dpi, bbox_inches=None)
         print(f"✓ Saved PNG: {png_path}")
 
         # 保存为SVG格式（矢量格式）
         svg_path = output_path.with_suffix('.svg')
-        plt.savefig(svg_path, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), svg_path, bbox_inches=None)
         print(f"✓ Saved SVG: {svg_path}")
 
         plt.close()
@@ -1528,7 +1532,7 @@ def plot_mixed_tracks(
     # 2. 设置matplotlib参数 - 与plot_bw_tracks保持一致
     # 使用Arial字体，5pt
     plt.rcParams['font.family'] = 'Arial'
-    plt.rcParams['font.size'] = 5
+    plt.rcParams['font.size'] = base_font_size()
 
     # 3. 创建subplot - 使用精确布局方法
     # 使用add_axes精确控制axes位置和大小，实现100%精确的尺寸控制
@@ -1575,7 +1579,7 @@ def plot_mixed_tracks(
                 1.02,  # 右侧偏移
                 0.5,   # 垂直居中（相对于axes）
                 track_name,
-                fontsize=5,
+                fontsize=base_font_size(),
                 ha='left',
                 va='center',
                 transform=ax.transAxes
@@ -1630,7 +1634,7 @@ def plot_mixed_tracks(
 
             # 设置y轴刻度 - 只显示最小值和最大值位置的刻度线
             ax.set_yticks([new_min, new_max])  # 只在最小值和最大值位置显示刻度线
-            ax.tick_params(axis='y', which='major', length=3, labelsize=5, left=True, labelleft=False)
+            ax.tick_params(axis='y', which='major', length=3, labelsize=base_font_size(), left=True, labelleft=False)
             # 隐藏默认刻度标签，使用手动黑色标签（带偏移量）
 
             # 手动添加y轴标签（黑色）- 最小值向上移，最大值向下移
@@ -1645,7 +1649,7 @@ def plot_mixed_tracks(
                 label_y_min,
                 format_y_axis_value(new_min),  # 使用智能格式化函数
                 ha='right', va='center',
-                fontsize=5,
+                fontsize=base_font_size(),
                 color='black',  # 黑色显示手动标签
                 transform=ax.get_yaxis_transform()
             )
@@ -1657,7 +1661,7 @@ def plot_mixed_tracks(
                 label_y_max,
                 format_y_axis_value(new_max),  # 使用智能格式化函数
                 ha='right', va='center',
-                fontsize=5,
+                fontsize=base_font_size(),
                 color='black',  # 黑色显示手动标签
                 transform=ax.get_yaxis_transform()
             )
@@ -1697,6 +1701,20 @@ def plot_mixed_tracks(
         ax.set_xticks([])
         ax.set_xlabel('')
 
+    # Reuse the integrated renderer's group semantics and final numeric labels.
+    grouped_records = []
+    for track, ax in zip(tracks, axes):
+        group = getattr(track.config, "y_scale_group", None)
+        if track.config.type == "bigwig" and group:
+            for text in list(ax.texts):
+                if text.get_position()[0] == -0.05 and text.get_transform() == ax.get_yaxis_transform():
+                    text.remove()
+            low, high = ax.get_ylim()
+            grouped_records.append({"ax": ax, "group": group, "minimum": low, "maximum": high})
+    if grouped_records:
+        from cfizz.api.integrated.heatmap_tracks import HeatmapTracks
+        HeatmapTracks._finalize_track_y_axes(grouped_records, formatter=format_y_axis_value, font_size=base_font_size())
+
     # 5. 在最下方的track上添加坐标标签 - 与专用绘制函数保持一致
     # 注意：由于tracks列表被倒序处理，track_idx=0对应最下方的track
     bottom_ax = axes[0]
@@ -1710,7 +1728,7 @@ def plot_mixed_tracks(
         start_pos=region.start,
         end_pos=region.end,
         chrom=region.chrom,
-        fontsize=5,
+        fontsize=base_font_size(),
         offset_ratio=0.2
     )
 
@@ -1723,16 +1741,16 @@ def plot_mixed_tracks(
         # 保存为PNG格式（高分辨率）
         png_path = output_path.with_suffix('.png')
         # 使用bbox_inches=None保持精确的尺寸控制
-        plt.savefig(png_path, dpi=dpi, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), png_path, dpi=dpi, bbox_inches=None)
         print(f"✓ Saved PNG: {png_path}")
 
         # 保存为SVG格式（矢量格式）
         svg_path = output_path.with_suffix('.svg')
-        plt.savefig(svg_path, bbox_inches=None)
+        save_rendered_figure(plt.gcf(), svg_path, bbox_inches=None)
         print(f"✓ Saved SVG: {svg_path}")
 
         pdf_path = output_path.with_suffix('.pdf')
-        plt.savefig(pdf_path, format='pdf', bbox_inches=None)
+        save_rendered_figure(plt.gcf(), pdf_path, format='pdf', bbox_inches=None)
         print(f"✓ Saved PDF: {pdf_path}")
 
         plt.close()
@@ -1844,7 +1862,7 @@ def _process_tracks_dict_list(
     supported_params = {
         'file', 'type',  # 特殊处理：file和type是必需的
         'color', 'alpha', 'number_of_bins', 'summary_method',
-        'plot_type', 'min_value', 'max_value', 'labels', 'fontsize', 'name',
+        'plot_type', 'min_value', 'max_value', 'labels', 'fontsize', 'name', 'y_scale_group',
         # GTF-specific parameters
         'gtf_style', 'border_color', 'color_utr', 'color_backbone',
         'color_arrow', 'line_width', 'height_utr', 'height_intron',
@@ -1960,7 +1978,7 @@ def _process_traditional_params(
     # 1. TrackConfig支持的参数
     supported_params = {
         'color', 'alpha', 'number_of_bins', 'summary_method',
-        'plot_type', 'min_value', 'max_value', 'labels', 'fontsize', 'name',
+        'plot_type', 'min_value', 'max_value', 'labels', 'fontsize', 'name', 'y_scale_group',
         # GTF-specific parameters
         'gtf_style', 'border_color', 'color_utr', 'color_backbone',
         'color_arrow', 'line_width', 'height_utr', 'height_intron',

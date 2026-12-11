@@ -317,15 +317,8 @@ class DatasetDiscoveryTests(unittest.TestCase):
             reference={}, gene=None, chromosomes=["chr1"], resolutions=[],
             capabilities=[], missing=[],
         )
-        selected, _ = prepare_workflow_selection(scan, "tad_diff_stacked")
-        spec = build_workflow_spec(
-            selected, "tad_only", "tad_diff_stacked", self.references,
-        )
-        self.assertEqual({source["type"] for source in spec["data_sources"]}, {"tad_tsv"})
-        self.assertNotIn("cool", {source["type"] for source in spec["data_sources"]})
-        self.assertNotIn("mcool", {source["type"] for source in spec["data_sources"]})
-        result = FigureSpecValidator(self.inspector).validate(spec, inspect_files=False)
-        self.assertTrue(result.valid, json.dumps([item.to_dict() for item in result.errors], ensure_ascii=False))
+        with self.assertRaisesRegex(ValueError, "未登记"):
+            prepare_workflow_selection(scan, "tad_diff_stacked")
 
     def test_paired_workflow_requires_explicit_unique_confirmed_bindings(self):
         def item(path, role, sample):

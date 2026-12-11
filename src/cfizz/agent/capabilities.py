@@ -219,15 +219,19 @@ class CapabilityRegistry:
         if explicit:
             return re.sub(r"[^a-z0-9]+", "_", explicit.lower()).strip("_") or "signal"
         label = str(layer.get("label") or layer.get("id") or "signal").lower()
+        histone = re.search(r"h[234]k\d+(?:ac|me[123]?)?", label)
+        if histone:
+            return histone.group(0)
         for group, tokens in (
             ("atac", ("atac",)),
             ("ctcf", ("ctcf",)),
-            ("h3k", ("h3k", "histone")),
             ("rna", ("rna", "rnaseq", "rna-seq")),
         ):
             if any(token in label for token in tokens):
                 return group
-        return "signal"
+        # Unknown assays must not share a scale merely because neither name
+        # matched a known assay. An explicit assay_group can opt them in.
+        return re.sub(r"[^a-z0-9]+", "_", str(layer.get("id") or "signal").lower())
 
     def _compile_figure_set_font_size(self, args, targets):
         return [self._update("layout", "font_size", float(args["value"]))]

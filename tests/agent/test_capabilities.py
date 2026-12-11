@@ -162,6 +162,11 @@ class CapabilityTests(unittest.TestCase):
         self.assertNotEqual(values["atac_normal_layer"], values["ctcf_normal_layer"])
         self.assertNotEqual(values["ctcf_normal_layer"], values["rna_normal_layer"])
 
+    def test_distinct_histone_marks_and_unknown_assays_do_not_share_axes(self):
+        group = CapabilityRegistry._assay_group
+        self.assertNotEqual(group({"id": "a", "label": "H1 H3K27ac"}), group({"id": "b", "label": "H1 H3K27me3"}))
+        self.assertNotEqual(group({"id": "unknown_a"}), group({"id": "unknown_b"}))
+
     def test_renderer_unifies_group_limits_but_leaves_other_axis_alone(self):
         fig, axes = plt.subplots(3, 1)
         records = [

@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 
 from cfizz.agent.intent import SimpleIntentInterpreter
+from cfizz.agent.patching import FigurePatchEngine
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -18,11 +19,44 @@ class IntentInterpreterTests(unittest.TestCase):
         self.interpreter = SimpleIntentInterpreter()
         self.spec = load_spec()
 
+    def test_publication_preset_uses_renderer_supported_fields(self):
+        result = self.interpreter.interpret("publication-ready", self.spec)
+        self.assertEqual(result.action, "patch")
+        values = {(op["target_kind"], op["field"]): op["value"] for op in result.patch["operations"]}
+        self.assertEqual(values[("layout", "width_cm")], 14.5)
+        self.assertEqual(values[("layout", "font_size")], 6)
+        self.assertEqual(values[("export", "dpi")], 600)
+        self.assertEqual(values[("export", "formats")], ["svg", "pdf"])
+        applied = FigurePatchEngine().apply(self.spec, result.patch)
+        self.assertEqual(applied.spec["layout"]["width_cm"], 14.5)
+        self.assertEqual(applied.spec["export"]["formats"], ["svg", "pdf"])
+        square = dict(self.spec, figure_type="hic_square")
+        square_result = self.interpreter.interpret("publication-ready", square)
+        self.assertIn(("layout", "width_cm"), {(op["target_kind"], op["field"]) for op in square_result.patch["operations"]})
+
+    def test_loop_preset_keeps_marker_size_separate_from_triangle_height(self):
+        spec = dict(self.spec, figure_type="loop_integrated_multi")
+        result = self.interpreter.interpret("loop preset", spec)
+        self.assertEqual(result.action, "patch")
+        applied = FigurePatchEngine().apply(spec, result.patch).spec
+        self.assertEqual(applied["workflow_options"]["loop_size"], 12)
+        self.assertEqual(applied["workflow_options"]["triangle_ratio"], 1.0)
+
     def test_parses_human_readable_region(self):
         result = self.interpreter.interpret("放大到 chr17:75.9M-76.3M", self.spec)
         self.assertEqual(result.action, "patch")
         values = [item["value"] for item in result.patch["operations"]]
         self.assertEqual(values, ["chr17", 75_900_000, 76_300_000])
+
+    def test_comparison_preset_preserves_scientific_coordinates(self):
+        self.spec["figure_type"] = "tracks_integrated"
+        result = self.interpreter.interpret("comparison preset", self.spec)
+        applied = FigurePatchEngine().apply(self.spec, result.patch).spec
+        self.assertEqual(applied["viewport"], self.spec["viewport"])
+        self.assertEqual(applied["analysis"]["resolution"], self.spec["analysis"]["resolution"])
+        layers = {layer["id"]: layer for panel in applied["panels"] for layer in panel["layers"]}
+        self.assertEqual(layers["atac_normal_layer"]["style"]["y_scale_group"], layers["atac_variant_layer"]["style"]["y_scale_group"])
+        self.assertNotEqual(layers["atac_normal_layer"]["style"]["y_scale_group"], layers["ctcf_normal_layer"]["style"]["y_scale_group"])
 
     def test_scientific_change_requires_confirmation(self):
         result = self.interpreter.interpret("分辨率改成 100k", self.spec)
@@ -146,20 +180,12 @@ class IntentInterpreterTests(unittest.TestCase):
         result = self.interpreter.interpret("图中文字调到 8 pt", self.spec)
         self.assertEqual(result.patch["operations"][0]["value"], 8.0)
 
-    def test_compact_font_request_uses_active_workflow_parameter_and_clamps(self):
+    def test_compact_font_request_uses_layout_for_retired_workflow(self):
         spec = load_spec()
         spec["figure_type"] = "compartment_diff_scatter"
-        spec["workflow_options"] = {"font_size": 6}
-
         result = self.interpreter.interpret("字体换到2pt", spec)
-
-        operation = result.patch["operations"][0]
         self.assertEqual(result.action, "patch")
-        self.assertEqual(operation["target_kind"], "figure")
-        self.assertEqual(operation["field"], "workflow_options.font_size")
-        self.assertEqual(operation["value"], 3.0)
-        self.assertIn("请求为 2 pt", result.reply)
-        self.assertIn("采用最近可用值 3 pt", result.reply)
+        self.assertEqual(result.patch["operations"][0]["target_kind"], "layout")
 
     def test_infers_annotation_panel_for_overlapping_labels(self):
         result = self.interpreter.interpret("有的标签重叠了", self.spec)
@@ -200,7 +226,7 @@ class IntentInterpreterTests(unittest.TestCase):
         heatmap = self.interpreter.interpret("把 loops 标注到 loop 热图上", self.spec)
         apa = self.interpreter.interpret("画一个 loop APA 聚合峰值图", self.spec)
         self.assertEqual(heatmap.patch["operations"][0]["value"], "loop_heatmap")
-        self.assertEqual(apa.patch["operations"][0]["value"], "loop_apa")
+        self.assertEqual(apa.action, "clarify")
 
     def test_compartment_palette_request_uses_current_figure_context(self):
         spec = load_spec()

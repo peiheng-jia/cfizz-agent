@@ -6,12 +6,14 @@ High-level API functions for common workflows.
 
 from .quickplot import quick_plot_integrated
 from .visualization import (
+    generate_multi_compartment_from_mcool,
     plot_hic_compartment,
     plot_hic_loop_apa,
     plot_hic_loops,
     plot_hic_oe,
     plot_hic_square,
     plot_hic_tad_square,
+    plot_hic_insulation,
     plot_tad_insulation_track,
 )
 from .workflows import (
@@ -40,11 +42,13 @@ __all__ = [
     "quick_plot_integrated",
     "plot_hic_square",
     "plot_hic_oe",
+    "generate_multi_compartment_from_mcool",
     "plot_hic_compartment",
     "plot_hic_loops",
     "plot_hic_loop_apa",
     "plot_tad_insulation_track",
     "plot_hic_tad_square",
+    "plot_hic_insulation",
     "generate_multi_heatmap",
     "generate_multi_compartment",
     "plot_eigenvector",

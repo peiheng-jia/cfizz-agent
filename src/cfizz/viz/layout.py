@@ -3,6 +3,8 @@ Layout calculation functions for cfizz package.
 
 """
 
+from cfizz.viz.render_options import save_rendered_figure
+
 import os
 import numpy as np
 import matplotlib.pyplot as plt
@@ -504,7 +506,7 @@ def save_figure(fig, output_path, dpi=300):
     out_dir = os.path.dirname(output_path)
     if out_dir and not os.path.exists(out_dir):
         os.makedirs(out_dir, exist_ok=True)
-    plt.savefig(output_path, bbox_inches='tight', dpi=dpi)
+    save_rendered_figure(plt.gcf(), output_path, bbox_inches='tight', dpi=dpi)
     plt.close()
 
 
@@ -607,14 +609,14 @@ def save_figure_multi_format(
     for fmt in formats:
         save_path = f"{base_path}.{fmt}"
         if fmt == "svg":
-            fig.savefig(save_path, format="svg", bbox_inches='tight')
+            save_rendered_figure(fig, save_path, format="svg", bbox_inches='tight')
         elif fmt == "png":
-            fig.savefig(save_path, format="png", dpi=dpi, bbox_inches='tight')
+            save_rendered_figure(fig, save_path, format="png", dpi=dpi, bbox_inches='tight')
         elif fmt == "jpg" or fmt == "jpeg":
-            fig.savefig(save_path, format="jpeg", dpi=dpi, bbox_inches='tight', 
+            save_rendered_figure(fig, save_path, format="jpeg", dpi=dpi, bbox_inches='tight',
                        facecolor='white', edgecolor='none')
         elif fmt == "pdf":
-            fig.savefig(save_path, format="pdf", bbox_inches='tight')
+            save_rendered_figure(fig, save_path, format="pdf", bbox_inches='tight')
         else:
             raise ValueError(f"Unsupported figure format: {fmt}")
         saved_files.append(save_path)

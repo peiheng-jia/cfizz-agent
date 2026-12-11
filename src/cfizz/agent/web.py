@@ -21,7 +21,7 @@ from typing import Any, Dict, Literal, Optional
 from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, JSONResponse
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
@@ -65,6 +65,7 @@ from .insulation_windows import (
     require_insulation_window,
 )
 from .intent import IntentResult, SimpleIntentInterpreter
+from .localization import localize_intent, english_message
 from .jobs import RenderJobManager, RenderOutcome
 from .planner import build_planner_registry_from_env
 from .parameters import (
@@ -157,6 +158,7 @@ class ChatDatasetSelection(BaseModel):
 
 class ChatBody(BaseModel):
     message: str = Field(min_length=1)
+    language: Literal["zh-CN", "en"] = "zh-CN"
     provider: Optional[str] = None
     workspace_context: Dict[str, Any] = Field(default_factory=dict)
     dataset_selection: Optional[ChatDatasetSelection] = None
@@ -500,7 +502,7 @@ class WorkspaceService:
             )
             self._publish_staged_render(staging_dir, output_dir, token)
             artifacts = [str((output_dir / relative).resolve()) for relative in relative_artifacts]
-            return RenderOutcome(True, artifacts, None)
+            return RenderOutcome(True, artifacts, None, warnings=result.get("warnings", []))
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             if cancel_event.is_set():
                 return RenderOutcome(False, [], None)
@@ -644,6 +646,30 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
 
     app = FastAPI(title="CFIZZ Agent", version=__version__, lifespan=lifespan)
     app.state.workspace = service
+
+    @app.middleware("http")
+    async def localize_api_diagnostics(request: Request, call_next):
+        response = await call_next(request)
+        if (
+            request.url.path.startswith("/api/")
+            and request.headers.get("accept-language", "").lower().startswith("en")
+            and response.headers.get("content-type", "").startswith("application/json")
+        ):
+            from .diagnostics import localize_diagnostics
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            payload = localize_diagnostics(json.loads(body), translate_text=False)
+            headers = dict(response.headers)
+            headers.pop("content-length", None)
+            return JSONResponse(payload, status_code=response.status_code, headers=headers, background=response.background)
+        return response
+
+    @app.exception_handler(HTTPException)
+    async def localized_http_error(request: Request, exc: HTTPException):
+        detail = exc.detail
+        if request.headers.get("accept-language", "").lower().startswith("en"):
+            from .diagnostics import localize_diagnostics
+            detail = localize_diagnostics(detail)
+        return JSONResponse(status_code=exc.status_code, content={"detail": detail}, headers=exc.headers)
     @app.get("/", include_in_schema=False)
     async def index():
         return HTMLResponse((static_root / "index.html").read_text(encoding="utf-8"))
@@ -709,8 +735,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return {"message": "API 配置已从内存中移除。", **service.planner_registry.status()}
 
     @app.get("/api/figure-types")
-    async def figure_types():
-        return {"figure_types": figure_type_catalog(), "functions": function_catalog()}
+    async def figure_types(language: Literal["zh-CN", "en"] = "zh-CN"):
+        return {"figure_types": figure_type_catalog(language), "functions": function_catalog()}
 
     @app.get("/api/visualization-parameters")
     async def visualization_parameters(figure_type: Optional[str] = None):
@@ -992,6 +1018,13 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 body.workflow_bindings,
                 body.pairings_confirmed,
             )
+            workflow_resolution = body.resolution
+            if body.figure_type in {"compartment_multi", "compartment_diff_region"}:
+                e1_files = [file for file in selected_scan.files if file.usable and file.role == "compartment"]
+                grids = {_feature_grid_resolution(file.path, service.inspector) for file in e1_files}
+                if None in grids or len(grids) != 1:
+                    raise ValueError("各样本 E1 文件必须具有一致且可识别的网格分辨率。")
+                workflow_resolution = grids.pop()
             if not requires_hic:
                 # ``scan_dataset`` reports a useful inventory warning when a
                 # directory has no matrix.  Once the workflow contract has
@@ -1013,7 +1046,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     gene=body.gene,
                     build=body.reference_build,
                     window=body.window,
-                    resolution=body.resolution,
+                    resolution=workflow_resolution,
                 )
             else:
                 spec = build_integrated_spec(
@@ -1023,7 +1056,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     gene=body.gene,
                     build=body.reference_build,
                     window=body.window,
-                    resolution=body.resolution,
+                    resolution=workflow_resolution,
                 )
             if normalized_bindings:
                 spec.setdefault("metadata", {})["workflow_bindings"] = normalized_bindings
@@ -1370,6 +1403,15 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     body.workflow_bindings,
                     body.pairings_confirmed,
                 )
+                selected_resolution = body.resolution
+                if body.figure_type in {"compartment_multi", "compartment_diff_region"}:
+                    grids = {
+                        _feature_grid_resolution(file.path, service.inspector)
+                        for file in selected_scan.files if file.usable and file.role == "compartment"
+                    }
+                    if None in grids or len(grids) != 1:
+                        raise ValueError("各样本 E1 文件必须具有一致且可识别的网格分辨率。")
+                    selected_resolution = grids.pop()
                 if not requires_hic:
                     selected_scan = replace(
                         selected_scan,
@@ -1385,7 +1427,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                         service.references,
                         gene=body.gene,
                         build=body.reference_build,
-                        resolution=body.resolution,
+                        resolution=selected_resolution,
                     )
                 else:
                     base_spec = build_integrated_spec(
@@ -1394,7 +1436,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                         service.references,
                         gene=body.gene,
                         build=body.reference_build,
-                        resolution=body.resolution,
+                        resolution=selected_resolution,
                     )
                 if normalized_bindings:
                     base_spec.setdefault("metadata", {})["workflow_bindings"] = normalized_bindings
@@ -1461,7 +1503,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         if isinstance(stored_pending, dict) and stored_pending.get("kind") == "workflow_choice":
             if cancellation:
                 service.pending_actions.pop(session_id, None)
-                intent = IntentResult("answer", "已取消这次绘图选择，没有修改当前图。", planner="chat:workflow")
+                intent = IntentResult("answer", "Figure selection cancelled; the current figure was not changed." if body.language == "en" else "已取消这次绘图选择，没有修改当前图。", planner="chat:workflow")
             else:
                 replacement_edit = _specific_gene_track_intent(
                     service,
@@ -1469,7 +1511,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     body.message,
                     body.dataset_selection.model_dump() if body.dataset_selection else None,
                 )
-                if replacement_edit is None:
+                if replacement_edit is None and not _has_compound_figure_request(body.message):
                     replacement_edit = _explicit_region_change_intent(service, session, body.message)
                 if replacement_edit is not None:
                     service.pending_actions.pop(session_id, None)
@@ -1491,15 +1533,17 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                             service.pending_actions.pop(session_id, None)
                             choice_request = deepcopy(stored_pending.get("request") or {})
                             choice_request["explicit_paths"] = [chosen_path]
-                            intent = _chat_workflow_confirmation(service, session, choice_request)
+                            intent = _chat_workflow_confirmation(service, session, choice_request, language=body.language)
                         else:
-                            labels = "、".join(
+                            labels = (", " if body.language == "en" else "、").join(
                                 str(option.get("sample") or option.get("name") or "")
                                 for option in stored_pending.get("options") or []
                             )
                             intent = IntentResult(
                                 "clarify",
-                                f"请从以下样本中选择一个：{labels}。可以直接回复样本名、完整文件名，或“第一个/第二个”；如果想改成其他绘图请求，直接说明即可。",
+                                (f"Choose one sample: {labels}. Reply with its sample name, full file name, or first/second; you can also describe a different figure request."
+                                 if body.language == "en" else
+                                 f"请从以下样本中选择一个：{labels}。可以直接回复样本名、完整文件名，或“第一个/第二个”；如果想改成其他绘图请求，直接说明即可。"),
                                 planner="chat:workflow",
                             )
         elif confirmation or cancellation:
@@ -1514,7 +1558,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 body.message,
                 body.dataset_selection.model_dump() if body.dataset_selection else None,
             )
-        if intent is None and not confirmation and not cancellation:
+        if intent is None and not confirmation and not cancellation and not _has_compound_figure_request(body.message):
             intent = _explicit_region_change_intent(
                 service,
                 session,
@@ -1523,14 +1567,14 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         if intent is None and not confirmation and not cancellation:
             intent = _insulation_window_intent(service, session.current_spec, body.message)
         if intent is None and not confirmation and not cancellation:
-            intent = _render_diagnostic_intent(service, session, body.message, body.workspace_context)
+            intent = _render_diagnostic_intent(service, session, body.message, {**body.workspace_context, "language": body.language})
         if intent is None and not confirmation and not cancellation:
             intent = _explicit_overlay_binding_intent(service, session, body.message)
         if intent is None and not confirmation and not cancellation:
             intent = _integrated_overlay_intent(service, session, body.message, body.workspace_context)
         if intent is None and pending is not None and pending.get("kind") == "workflow":
             if cancellation:
-                intent = IntentResult("answer", "已取消这次 CFIZZ 工作流，没有修改当前图。", planner="chat:workflow")
+                intent = IntentResult("answer", "CFIZZ workflow cancelled; the current figure was not changed." if body.language == "en" else "已取消这次 CFIZZ 工作流，没有修改当前图。", planner="chat:workflow")
             elif confirmation:
                 intent = IntentResult(
                     "workflow_apply",
@@ -1544,16 +1588,17 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 label, alternative = removed_figure
                 intent = IntentResult(
                     "clarify",
-                    f"“{label}”已从 CFIZZ Agent 的可生成图类型中取消。{alternative}",
+                    ("This figure type is no longer available in CFIZZ Agent. Choose one of the supported visualization types instead."
+                     if body.language == "en" else f"“{label}”已从 CFIZZ Agent 的可生成图类型中取消。{alternative}"),
                     planner="catalog:removed-figure",
                 )
             else:
-                request = _chat_workflow_request(
+                request = None if _has_compound_figure_request(body.message) else _chat_workflow_request(
                     body.message, history, session,
                     workspace_selection=body.dataset_selection.model_dump() if body.dataset_selection else None,
                 )
                 if request is not None:
-                    intent = _chat_workflow_confirmation(service, session, request)
+                    intent = _chat_workflow_confirmation(service, session, request, language=body.language)
 
         if intent is None:
             intent = _hic_comparison_intent(service, session, body.message, history=history)
@@ -1595,8 +1640,9 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 service.pending_actions.pop(session_id, None)
             async_interpret = getattr(planner, "interpret_async", None)
             history = service.dialogue_history.get(session_id, [])
-            planning_spec = _planning_spec_with_insulation_windows(service, session.current_spec)
+            planning_spec = _planning_spec_with_insulation_windows(service, session.current_spec, body.message)
             planner_workspace = deepcopy(body.workspace_context)
+            planner_workspace["language"] = body.language
             planner_workspace["render_evidence"] = service.render_evidence(session)
             if async_interpret is not None:
                 kwargs = {"history": history} if _method_accepts_history(async_interpret) else {}
@@ -1639,7 +1685,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         if intent.action in {"answer", "clarify"} and _is_unhelpful_ai_reply(intent.reply):
             intent = IntentResult(
                 "clarify",
-                "AI 服务没有返回可用的理解结果（接口返回 Not Found）。请检查 API 地址和模型名称后重试；也可以先切换到本地规则。",
+                ("The AI service returned Not Found. Check the API URL and model name, then retry, or switch to local rules."
+                 if body.language == "en" else "AI 服务没有返回可用的理解结果（接口返回 Not Found）。请检查 API 地址和模型名称后重试；也可以先切换到本地规则。"),
                 planner=f"{intent.planner}:invalid-response",
             )
 
@@ -1647,7 +1694,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         # now.  A figure-type patch or a plain "redraw" used to reuse the
         # FigureSpec's old sources, even when the user had changed files in
         # the workspace after the previous render.
-        if body.dataset_selection is not None and intent.action in {"patch", "render"}:
+        if body.dataset_selection is not None and intent.action in {"patch", "render"} and not _has_compound_figure_request(body.message):
             selected_figure_type = str(session.current_spec.get("figure_type") or "") if intent.action == "render" else ""
             if intent.action == "patch":
                 for operation in (intent.patch or {}).get("operations", []):
@@ -1665,7 +1712,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 if not selected_paths:
                     intent = IntentResult(
                         "clarify",
-                        "右侧当前没有选中的分析文件。请先选择要使用的文件，再重新绘图；我不会继续使用上一次的旧文件。",
+                        ("No analysis files are selected in the right pane. Select the files to use, then render again."
+                         if body.language == "en" else "右侧当前没有选中的分析文件。请先选择要使用的文件，再重新绘图；我不会继续使用上一次的旧文件。"),
                         planner=f"{intent.planner}:current-selection-required",
                     )
                 else:
@@ -1678,7 +1726,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                         workspace_selection=workspace_selection,
                     )
                     if current_request is not None:
-                        intent = _chat_workflow_confirmation(service, session, current_request)
+                        intent = _chat_workflow_confirmation(service, session, current_request, language=body.language)
 
         # The external planner receives redacted paths for privacy, so it
         # cannot itself bind a local file.  When it nevertheless identifies a
@@ -1699,7 +1747,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     workspace_selection=body.dataset_selection.model_dump() if body.dataset_selection else None,
                 )
                 if chat_request is not None:
-                    intent = _chat_workflow_confirmation(service, session, chat_request)
+                    intent = _chat_workflow_confirmation(service, session, chat_request, language=body.language)
 
         if intent.action == "reference":
             intent = _resolve_ai_reference_intent(service, session, intent)
@@ -1730,6 +1778,12 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 window_issue = _check_insulation_window_patch(service, session.current_spec, intent.patch)
                 if window_issue:
                     intent = IntentResult("clarify", window_issue, planner=f"{intent.planner}:insulation-window-check")
+        if intent.action == "answer" and _explicit_export_request(body.message) and not (session.current_spec.get("metadata") or {}).get("draft"):
+            if _has_compound_figure_request(body.message):
+                intent = IntentResult("clarify", "This request also changes the figure, but the edit plan is incomplete. Retry; the figure was not changed or exported." if body.language == "en" else "这条请求还包含图形修改，但尚未得到完整修改计划。请重试；当前图没有被修改或导出。", planner=f"{intent.planner}:incomplete-export")
+            else:
+                intent = IntentResult("render", "Rendering and exporting with the current figure settings." if body.language == "en" else "按当前图的参数重新绘图并导出。", planner=f"{intent.planner}:export")
+        intent = localize_intent(intent, body.language)
         if intent.action in {"clarify", "answer"}:
             service.remember_dialogue(session_id, body.message, intent.reply)
             return {"intent": intent.to_dict(), **service.session_payload(session), "job": None}
@@ -1807,13 +1861,16 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return job.to_dict()
 
     @app.get("/api/jobs/{job_id}")
-    async def get_job(job_id: str):
+    async def get_job(job_id: str, request: Request):
         try:
             job = service.jobs.get(job_id)
         except KeyError as exc:
             raise HTTPException(404, "找不到渲染任务。") from exc
         payload = job.to_dict()
         payload["artifact_urls"] = [service.artifact_url(path) for path in job.artifacts]
+        if request.headers.get("accept-language", "").lower().startswith("en"):
+            from .diagnostics import localize_diagnostics
+            payload = localize_diagnostics(payload)
         return payload
 
     @app.post("/api/jobs/{job_id}/cancel")
@@ -2021,7 +2078,7 @@ def _is_unhelpful_ai_reply(reply: Any) -> bool:
     return compact in {"not found", "404", "404 not found", "error", "internal server error"}
 
 
-_INSULATION_WINDOW_FIGURES = {"tad_insulation", "tad_multi", "tad_diff_region", "tracks_integrated"}
+_INSULATION_WINDOW_FIGURES = {"tad_insulation", "tad_score", "tad_multi", "tad_diff_region", "tracks_integrated"}
 
 
 def _render_diagnostic_intent(
@@ -2032,7 +2089,7 @@ def _render_diagnostic_intent(
 ) -> Optional[IntentResult]:
     """Answer image/result disputes from render evidence, not a model guess."""
     compact = re.sub(r"\s+", "", message).casefold()
-    if not re.search(r"没画出来|没有画出来|画不出来|没生成|没有生成|图.*不对|图.*不一致|图.*不是|不是.{0,16}(?:图|结果)|你再看看|看错了|画的是什么|画出来了吗", compact):
+    if not re.search(r"没画出来|没有画出来|画不出来|没生成|没有生成|图.*不对|图.*不一致|图.*不是|不是.{0,16}(?:图|结果)|你再看看|看错了|画的是什么|画出来了吗|didyou(?:draw|render)|wrongfigure|what(?:didyou|isthis)(?:draw|render|figure)", compact):
         return None
     evidence = service.render_evidence(session)
     figure_type = str(evidence["figure_type"] or "")
@@ -2049,6 +2106,25 @@ def _render_diagnostic_intent(
     stale_preview = bool(preview_version) and (
         preview_session != session.session_id or preview_version != version_id
     )
+    if workspace_context.get("language") == "en":
+        english_item = next((value for value in figure_type_catalog("en") if value["id"] == figure_type), None)
+        english_label = english_item["label"] if english_item else figure_type or "unknown figure"
+        if stale_preview:
+            reply = f"The displayed preview belongs to {preview_version}; the current figure is {version_id} ({english_label})."
+        elif evidence["png_exists"]:
+            reply = f"Version {version_id} has a saved PNG for {english_label}. I can verify the job and files, but cannot infer its pixel content from the figure settings alone."
+        else:
+            reply = f"Version {version_id} is configured as {english_label}, but has no successfully saved PNG yet."
+        if evidence["job_status"] == "failed":
+            error = str(evidence["job_error"] or "no details provided")[:500]
+            if re.search(r"[\u3400-\u9fff]", error):
+                error = "check the selected input files and rendering parameters"
+            reply += f" The latest render failed: {error}."
+        elif evidence["job_status"] in {"queued", "running", "cancelling"}:
+            reply += f" The render job is {evidence['job_status']}."
+        elif evidence["job_status"] == "cancelled":
+            reply += " The latest render was cancelled."
+        return IntentResult("answer", reply, planner="render:verified")
     parts = []
     if stale_preview:
         prior_label = ""
@@ -2315,12 +2391,13 @@ def _parameter_catalog(service: WorkspaceService, spec: Dict[str, Any]) -> Param
     return ParameterCatalog(spec, insulation_windows=_insulation_window_options(service, spec))
 
 
-def _planning_spec_with_insulation_windows(service: WorkspaceService, spec: Dict[str, Any]) -> Dict[str, Any]:
+def _planning_spec_with_insulation_windows(service: WorkspaceService, spec: Dict[str, Any], message: str = "") -> Dict[str, Any]:
     windows = _insulation_window_options(service, spec)
     planning_spec = deepcopy(spec)
     if windows is not None:
         planning_spec["_insulation_window_options"] = windows
     inspections = {}
+    requested_region = SimpleIntentInterpreter._parse_region(message)
     for source in spec.get("data_sources", [])[:80]:
         if not isinstance(source, dict) or not source.get("id") or not source.get("path"):
             continue
@@ -2328,6 +2405,7 @@ def _planning_spec_with_insulation_windows(service: WorkspaceService, spec: Dict
         metadata = report.metadata
         inspections[source["id"]] = {
             "usable": report.usable,
+            "inspection_level": metadata.get("inspection_level"),
             "columns": list(metadata.get("columns") or [])[:40],
             "chromosomes": list(metadata.get("chromosomes") or [])[:30],
             "bin_size": metadata.get("bin_size"),
@@ -2336,6 +2414,22 @@ def _planning_spec_with_insulation_windows(service: WorkspaceService, spec: Dict
             "insulation_windows": list(common_insulation_windows((report.path,))) if report.usable and source.get("role") == "insulation" else [],
             "error": None if report.usable else "文件无法读取或解析",
         }
+        if (requested_region and report.usable and metadata.get("inspection_level") == "sampled"
+                and source.get("type") in {"insulation_tsv", "tad_tsv", "compartment_tsv", "loop_tsv", "bedpe"}):
+            wanted = requested_region[0]
+            if normalize_chromosome(wanted, metadata.get("chromosomes") or []):
+                inspections[source["id"]]["requested_chromosome_present"] = True
+            else:
+                import gzip
+                opener = gzip.open if str(report.path).lower().endswith(".gz") else open
+                try:
+                    with opener(report.path, "rt", encoding="utf-8", errors="replace") as handle:
+                        inspections[source["id"]]["requested_chromosome_present"] = any(
+                            line.split("\t", 1)[0].strip().casefold() == wanted.casefold()
+                            for line in handle if line and not line.startswith("#")
+                        )
+                except OSError:
+                    inspections[source["id"]]["requested_chromosome_present"] = None
     planning_spec["_source_inspections"] = inspections
     return planning_spec
 
@@ -2371,14 +2465,21 @@ def _check_insulation_window_patch(service: WorkspaceService, spec: Dict[str, An
 def _insulation_window_intent(service: WorkspaceService, spec: Dict[str, Any], message: str) -> Optional[IntentResult]:
     if spec.get("figure_type") not in _INSULATION_WINDOW_FIGURES:
         return None
-    if not re.search(r"窗口|window|insulation", message, re.I):
+    # "10 kb Hi-C + insulation file" states the matrix resolution, not
+    # a requested insulation window.  Only an explicit window phrase enters
+    # this shortcut; otherwise the full drawing request must continue.
+    window_mentions = list(re.finditer(r"窗口|window", message, re.I))
+    if not window_mentions:
         return None
     windows = _insulation_window_options(service, spec)
     if windows is None:
         return None
     if not windows:
         return IntentResult("clarify", "当前未绑定可用的 insulation 文件，或所选文件没有共同的 insulation score 和 is_boundary 窗口列。", planner="insulation:columns")
-    match = re.search(r"(?<!\d)(\d+(?:\.\d+)?)\s*(kb|mb|bp)(?![a-z])", message, re.I)
+    measurements = list(re.finditer(r"(?<!\d)(\d+(?:\.\d+)?)\s*(kb|mb|bp)(?![a-z])", message, re.I))
+    match = min(measurements, key=lambda item: min(abs(item.end() - word.start()) for word in window_mentions)) if measurements else None
+    if match is not None and min(abs(match.end() - word.start()) for word in window_mentions) > 24:
+        match = None
     if match:
         scale = {"bp": 1, "kb": 1_000, "mb": 1_000_000}[match.group(2).lower()]
         requested = int(float(match.group(1)) * scale)
@@ -2462,7 +2563,7 @@ def _viewport_feature_kind(figure_type: str) -> Optional[str]:
     if figure_id.startswith("compartment"):
         return "compartment"
     if figure_id.startswith("tad"):
-        return "insulation" if "insulation" in figure_id or figure_id == "tad_multi" else "boundaries"
+        return "insulation" if "insulation" in figure_id or figure_id in {"tad_multi", "tad_score"} else "boundaries"
     if figure_id.startswith("loop"):
         return "loops"
     return None
@@ -2614,7 +2715,7 @@ def _chat_workflow_type(message: str) -> Optional[str]:
         if any(token in text for token in ("saddle", "鞍形", "鞍")):
             return "compartment_saddle"
         if multi:
-            return None
+            return "compartment_multi"
         return "compartment"
 
     if "tad" in text or "绝缘" in text or "边界" in text:
@@ -2631,6 +2732,8 @@ def _chat_workflow_type(message: str) -> Optional[str]:
         return "tad_insulation"
 
     if "loop" in text or "环" in text:
+        if any(token in text for token in ("整合布局", "integrated")) and not diff:
+            return "loop_integrated_multi" if multi else "loop_integrated"
         if diff and any(token in text for token in ("apa", "聚合")):
             return "loop_diff_apa"
         if diff and any(token in text for token in ("区域", "热图", "region")):
@@ -2648,11 +2751,11 @@ def _chat_workflow_type(message: str) -> Optional[str]:
         return "tracks_integrated"
 
     if any(token in text for token in ("bigwig", "bw信号", "信号轨道")):
-        return "tracks_signal"
+        return "tracks_mixed"
     if any(token in text for token in ("gtf", "gff", "基因轨道", "基因注释")) and "hic" not in text and "hi-c" not in text:
-        return "tracks_genes"
+        return "tracks_mixed"
     if any(token in text for token in ("bed区间", "增强子", "peak轨道", "区间轨道")) and "hic" not in text and "hi-c" not in text:
-        return "tracks_intervals"
+        return "tracks_mixed"
     if any(token in text for token in ("混合轨道", "多个轨道")):
         return "tracks_mixed"
 
@@ -3225,7 +3328,10 @@ def _chat_select_workflow_files(
             # Optional tracks are opt-in from chat and are intentionally
             # bounded to one representative file per role unless paths are
             # explicitly named.
-            desired = 1 if want_tracks else 0
+            if candidate_keys and role in _CHAT_TRACK_ROLES and "hic" not in roles:
+                desired = len(candidates)
+            else:
+                desired = 1 if want_tracks and candidates else 0
         maximum = (rule or {}).get("max")
         if maximum is not None:
             desired = min(desired, int(maximum) * max(1, anchor_count) if per_anchor else int(maximum))
@@ -3395,6 +3501,15 @@ def _chat_prepare_workflow(
     else:
         selected_scan, bindings = prepare_workflow_selection(selected_scan, figure_type, [], False)
 
+    workflow_resolution = request.get("resolution")
+    if figure_type in {"compartment_multi", "compartment_diff_region"}:
+        grids = {
+            _feature_grid_resolution(file.path, service.inspector)
+            for file in selected_scan.files if file.usable and file.role == "compartment"
+        }
+        if None in grids or len(grids) != 1:
+            raise ValueError("各样本 E1 文件必须具有一致且可识别的网格分辨率。")
+        workflow_resolution = grids.pop()
     requires_hic = _workflow_requires_hic(figure_type)
     if not requires_hic:
         selected_scan = replace(
@@ -3403,12 +3518,12 @@ def _chat_prepare_workflow(
         )
         spec = build_workflow_spec(
             selected_scan, session.session_id, figure_type, service.references,
-            gene=request.get("gene"), build=reference_build, resolution=request.get("resolution"),
+            gene=request.get("gene"), build=reference_build, resolution=workflow_resolution,
         )
     else:
         spec = build_integrated_spec(
             selected_scan, session.session_id, service.references,
-            gene=request.get("gene"), build=reference_build, resolution=request.get("resolution"),
+            gene=request.get("gene"), build=reference_build, resolution=workflow_resolution,
         )
     if bindings:
         spec.setdefault("metadata", {})["workflow_bindings"] = bindings
@@ -3441,8 +3556,10 @@ def _chat_workflow_confirmation(
     service: WorkspaceService,
     session: FigureSession,
     request: Dict[str, Any],
+    language: str = "zh-CN",
 ) -> IntentResult:
-    """Prepare, explain, and hold a chat workflow until the user confirms."""
+    """Prepare a workflow or request a missing input choice."""
+    english = language == "en"
     try:
         spec, selected_paths, bindings, item = _chat_prepare_workflow(service, session, request)
     except _ChatWorkflowChoiceRequired as exc:
@@ -3467,18 +3584,20 @@ def _chat_workflow_confirmation(
         )
         return IntentResult(
             "clarify",
-            f"“{item.get('label', request.get('figure_type'))}”一次使用 1 个 Hi-C 文件。请选择：{option_text}。"
-            "直接回复样本名、文件名，或“第一个/第二个”；选定后会立即开始生成，不需要再次确认。",
+            (f"This figure uses one Hi-C file. Choose a sample: {option_text}. Reply with its sample name, file name, or first/second." if english else
+             f"“{item.get('label', request.get('figure_type'))}”一次使用 1 个 Hi-C 文件。请选择：{option_text}。"
+             "直接回复样本名、文件名，或“第一个/第二个”；选定后会立即开始生成，不需要再次确认。"),
             planner="chat:workflow",
         )
     except PermissionError:
         return IntentResult(
             "clarify",
-            "当前分析范围中有文件尚未授权或授权已失效。请打开右侧“管理数据”，刷新对应数据源后重新选择文件。",
+            ("Some selected files are not authorized. Open Import / manage data in the right pane, refresh their source, and select the files again." if english else
+             "当前分析范围中有文件尚未授权或授权已失效。请打开右侧“导入 / 管理数据”，刷新对应数据源后重新选择文件。"),
             planner="chat:workflow",
         )
     except (OSError, ValueError) as exc:
-        return IntentResult("clarify", f"我识别到了这个绘图请求，但固定 CFIZZ 工作流暂时不能执行：{exc}", planner="chat:workflow")
+        return IntentResult("clarify", (f"The workflow could not start: {english_message(str(exc))}" if english else f"我识别到了这个绘图请求，但固定 CFIZZ 工作流暂时不能执行：{exc}"), planner="chat:workflow")
     viewport = spec.get("viewport") or {}
     region = f"{viewport.get('chrom', '—')}:{int(viewport.get('start', 0)):,}-{int(viewport.get('end', 0)):,}"
     resolution = (spec.get("analysis") or {}).get("resolution")
@@ -3499,6 +3618,11 @@ def _chat_workflow_confirmation(
             f"区域：{region}；分辨率：{int(resolution):,} bp。{pairing_text}"
         ),
     }
+    if english:
+        label = next(entry["label"] for entry in figure_type_catalog("en") if entry["id"] == item["id"])
+        pending["summary"] = f"Built {label} from selected data"
+        pairing_text = "\nSample pairings: " + "; ".join(pairs) if bindings else ""
+        pending["apply_reply"] = f"Started {label}. Files: {names}. Region: {region}. Resolution: {int(resolution):,} bp.{pairing_text}"
     # Drawing is reversible and has no external side effect, so an explicit
     # figure request should start immediately.  The old extra “reply 确认”
     # step made the title change while leaving the canvas empty and was
@@ -3517,6 +3641,7 @@ def _chat_resolve_workflow_choice(pending: Dict[str, Any], message: str) -> Opti
     compact = re.sub(r"\s+", "", str(message or "").casefold())
     latin_compact = re.sub(r"[^a-z0-9]+", "", compact)
     ordinals = {
+        "first": 0, "second": 1, "third": 2,
         "第一个": 0, "第1个": 0, "第一个hic文件": 0, "第一个样本": 0,
         "第二个": 1, "第2个": 1, "第二个hic文件": 1, "第二个样本": 1,
         "第三个": 2, "第3个": 2, "第三个hic文件": 2, "第三个样本": 2,
@@ -3652,7 +3777,7 @@ def _resolve_ai_workflow_intent(session: FigureSession, intent: IntentResult) ->
     selected_sources = [source for source in sources if not source_ids or source.get("id") in source_ids]
     selected_hics = [source for source in selected_sources if source.get("type") in {"cool", "mcool"}]
     minimum_hics = {
-        "hic_multi": 2, "tad_multi": 2,
+        "hic_multi": 2, "compartment_multi": 2, "loop_integrated_multi": 2, "tad_multi": 2,
         "loop_multi": 2, "loop_apa_multi": 2,
         "compartment_diff_region": 2, "tad_diff_region": 2,
         "loop_diff_region": 2, "tad_diff_pileup": 2, "loop_diff_apa": 2,
@@ -3704,7 +3829,7 @@ def _resolve_ai_workflow_intent(session: FigureSession, intent: IntentResult) ->
         for index, layer in enumerate(hic_layers):
             operations.extend([
                 {"op": "update", "target_kind": "layer", "target_id": layer["id"], "field": "style.triangle_ratio", "value": 1},
-                {"op": "update", "target_kind": "layer", "target_id": layer["id"], "field": "style.flip_vertical", "value": bool(index % 2)},
+                {"op": "update", "target_kind": "layer", "target_id": layer["id"], "field": "style.flip_vertical", "value": bool(index % 2) if figure_type in {"loop_multi", "loop_diff_region"} or len(hic_layers) == 2 else False},
             ])
     operations.extend([
         {"op": "update", "target_kind": "figure", "field": "workflow_source_ids", "value": source_ids},
@@ -3938,12 +4063,12 @@ def _hic_comparison_intent(
     first_source = next((source for source in sources if hic_layers and source.get("id") == hic_layers[0].get("source_id")), None)
     first_label = Path(str(first_source.get("path"))).stem if first_source else (hic_layers[0].get("label") if hic_layers else "Hi-C 1")
     base_style = deepcopy(hic_layers[0].get("style", {})) if hic_layers else {}
-    base_style.update({"triangle_ratio": 1, "flip_vertical": True})
+    base_style.update({"triangle_ratio": 1, "flip_vertical": len(hic_layers) == 1})
     operations: list[Dict[str, Any]] = []
     for layer_index, existing_layer in enumerate(hic_layers):
         operations.extend([
             {"op": "update", "target_kind": "layer", "target_id": existing_layer["id"], "field": "style.triangle_ratio", "value": 1},
-            {"op": "update", "target_kind": "layer", "target_id": existing_layer["id"], "field": "style.flip_vertical", "value": bool(layer_index % 2)},
+            {"op": "update", "target_kind": "layer", "target_id": existing_layer["id"], "field": "style.flip_vertical", "value": False},
         ])
         if layer_index == 0 and existing_layer.get("label") in {None, "", "Hi-C"}:
             operations.append({"op": "update", "target_kind": "layer", "target_id": existing_layer["id"], "field": "label", "value": first_label})
@@ -4356,6 +4481,27 @@ def _specific_gene_track_intent(
         f"只显示 {gene} 基因",
         selected_annotation_path=selected_annotation,
     )
+
+
+def _explicit_export_request(message: str) -> bool:
+    compact = re.sub(r"\s+", "", message).casefold()
+    return any(word in compact for word in ("导出", "export", "保存图片", "保存图像")) and not any(
+        word in compact for word in ("怎么", "如何", "能否", "可以吗", "为什么", "支持")
+    )
+
+
+def _has_compound_figure_request(message: str) -> bool:
+    """Keep multi-operation requests intact for the planner."""
+    compact = re.sub(r"\s+", "", message).casefold()
+    if SimpleIntentInterpreter._parse_region(message) is None:
+        return False
+    return any(word in compact for word in (
+        "绘制", "生成", "出图", "可视化", "plot", "draw",
+        "颜色", "蓝色", "橙色", "红色", "绿色", "紫色", "黑色", "黄色",
+        "上面", "下面", "上方", "下方", "顺序", "移动", "交换", "调到",
+        "导出", "export", "png", "pdf", "svg", "dpi", "分辨率",
+        "添加", "删除", "隐藏", "显示", "轨道高度", "透明度", "色标",
+    ))
 
 
 def _explicit_region_change_intent(

@@ -126,13 +126,18 @@ def _accepts_argument(method: Any, name: str) -> bool:
     return any(parameter.name == name or parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters)
 
 
+def _localize_rule_action(result: IntentResult, workspace_context: Optional[Dict[str, Any]]) -> IntentResult:
+    from .localization import localize_intent
+    return localize_intent(result, (workspace_context or {}).get("language"))
+
+
 @dataclass
 class RulePlanner:
     interpreter: SimpleIntentInterpreter
     reason: Optional[str] = None
 
     def interpret(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
-        return self.interpreter.interpret(message, spec)
+        return _localize_rule_action(self.interpreter.interpret(message, spec), workspace_context)
 
     async def interpret_async(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
         return self.interpret(message, spec, history=history, workspace_context=workspace_context)
@@ -172,24 +177,24 @@ class OpenAIPlanner:
         if inspect.isawaitable(response):
             raise RuntimeError("异步 OpenAI 客户端需要调用 interpret_async。")
         try:
-            return self._compile_response(response, spec)
+            return self._compile_response(response, spec, workspace_context=workspace_context)
         except ValueError as exc:
             repaired = self._request(message, spec, history=history, workspace_context=workspace_context, validation_feedback=_repair_feedback(exc))
             if inspect.isawaitable(repaired):
                 raise RuntimeError("异步 OpenAI 客户端需要调用 interpret_async。")
-            return self._compile_response(repaired, spec)
+            return self._compile_response(repaired, spec, workspace_context=workspace_context)
 
     async def interpret_async(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
         response = self._request(message, spec, history=history, workspace_context=workspace_context)
         if inspect.isawaitable(response):
             response = await response
         try:
-            return self._compile_response(response, spec)
+            return self._compile_response(response, spec, workspace_context=workspace_context)
         except ValueError as exc:
             repaired = self._request(message, spec, history=history, workspace_context=workspace_context, validation_feedback=_repair_feedback(exc))
             if inspect.isawaitable(repaired):
                 repaired = await repaired
-            return self._compile_response(repaired, spec)
+            return self._compile_response(repaired, spec, workspace_context=workspace_context)
 
     def _request(
         self,
@@ -212,13 +217,16 @@ class OpenAIPlanner:
         if validation_feedback:
             payload["previous_plan_error"] = validation_feedback
             payload["repair_instruction"] = (
+                "Correct the previous plan using previous_plan_error. Use only parameters and targets present in the catalog. "
+                "For action=patch, include at least one concrete edit, parameter_edit, or capability call, and make reply match the actual values."
+                if (workspace_context or {}).get("language") == "en" else
                 "根据 previous_plan_error 修正上一份计划并重新输出；只能使用目录中真实存在的参数和目标。"
                 "如果 action=patch，必须提供至少一个具体 edit、parameter_edit 或 capability call，且 reply 必须与实际参数值一致。"
             )
         return self.client.responses.parse(
             model=self.model,
             input=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "system", "content": _localized_system_prompt(workspace_context)},
                 {
                     "role": "user",
                     "content": json.dumps(payload, ensure_ascii=False),
@@ -227,11 +235,11 @@ class OpenAIPlanner:
             text_format=PlannerOutput,
         )
 
-    def _compile_response(self, response: Any, spec: Dict[str, Any]) -> IntentResult:
+    def _compile_response(self, response: Any, spec: Dict[str, Any], workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
         output = response.output_parsed
         if output is None:
             raise ValueError("模型没有返回可解析的图形编辑计划。")
-        return compile_plan(output, spec, planner=f"{self.provider}:{self.model}")
+        return compile_plan(output, spec, planner=f"{self.provider}:{self.model}", language=(workspace_context or {}).get("language", "zh-CN"))
 
     def status(self) -> Dict[str, Any]:
         return {
@@ -269,8 +277,8 @@ class DeepSeekPlanner(OpenAIPlanner):
     ):
         schema = PlannerOutput.model_json_schema()
         system = (
-            _SYSTEM_PROMPT
-            + "\n只输出一个符合下列 JSON Schema 的 JSON 对象，不要 Markdown：\n"
+            _localized_system_prompt(workspace_context)
+            + ("\nReturn one JSON object matching this JSON Schema, without Markdown:\n" if (workspace_context or {}).get("language") == "en" else "\n只输出一个符合下列 JSON Schema 的 JSON 对象，不要 Markdown：\n")
             + json.dumps(schema, ensure_ascii=False)
         )
         payload = {
@@ -286,6 +294,9 @@ class DeepSeekPlanner(OpenAIPlanner):
         if validation_feedback:
             payload["previous_plan_error"] = validation_feedback
             payload["repair_instruction"] = (
+                "Correct the previous plan using previous_plan_error. Use only parameters and targets present in the catalog. "
+                "For action=patch, include at least one concrete edit, parameter_edit, or capability call, and make reply match the actual values."
+                if (workspace_context or {}).get("language") == "en" else
                 "根据 previous_plan_error 修正上一份计划并重新输出；只能使用目录中真实存在的参数和目标。"
                 "如果 action=patch，必须提供至少一个具体 edit、parameter_edit 或 capability call，且 reply 必须与实际参数值一致。"
             )
@@ -301,13 +312,13 @@ class DeepSeekPlanner(OpenAIPlanner):
             response_format={"type": "json_object"},
         )
 
-    def _compile_response(self, response: Any, spec: Dict[str, Any]) -> IntentResult:
+    def _compile_response(self, response: Any, spec: Dict[str, Any], workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
         try:
             content = response.choices[0].message.content
             output = PlannerOutput.model_validate_json(content)
         except (AttributeError, IndexError, TypeError, ValueError) as exc:
             raise ValueError("DeepSeek 没有返回可解析的图形编辑计划。") from exc
-        return compile_plan(output, spec, planner=f"{self.provider}:{self.model}")
+        return compile_plan(output, spec, planner=f"{self.provider}:{self.model}", language=(workspace_context or {}).get("language", "zh-CN"))
 
 
 class RuleFirstPlanner:
@@ -323,10 +334,10 @@ class RuleFirstPlanner:
         self.rules = rules or SimpleIntentInterpreter()
 
     def interpret(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
-        direct = self._direct_answer(message)
+        direct = self._direct_answer(message, workspace_context)
         if direct is not None:
             return direct
-        local = self.rules.interpret(message, spec)
+        local = _localize_rule_action(self.rules.interpret(message, spec), workspace_context)
         if self._is_local_shortcut(message, local):
             return local
         try:
@@ -337,13 +348,13 @@ class RuleFirstPlanner:
             result = method(message, spec, **kwargs)
             return _guard_compound_plan(message, result)
         except Exception as exc:
-            return self._fallback(local, exc)
+            return self._fallback(local, exc, workspace_context)
 
     async def interpret_async(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
-        direct = self._direct_answer(message)
+        direct = self._direct_answer(message, workspace_context)
         if direct is not None:
             return direct
-        local = self.rules.interpret(message, spec)
+        local = _localize_rule_action(self.rules.interpret(message, spec), workspace_context)
         if self._is_local_shortcut(message, local):
             return local
         try:
@@ -361,7 +372,7 @@ class RuleFirstPlanner:
             result = sync_method(message, spec, **kwargs)
             return _guard_compound_plan(message, result)
         except Exception as exc:
-            return self._fallback(local, exc)
+            return self._fallback(local, exc, workspace_context)
 
     def status(self) -> Dict[str, Any]:
         status = dict(self.ai_planner.status())
@@ -423,6 +434,9 @@ class RuleFirstPlanner:
         )
         return (
             (compact in exact_commands and local.action in {"undo", "redo", "render"})
+            or local.planner == "rules:publication-preset"
+            or local.planner == "rules:loop-preset"
+            or local.planner == "rules:comparison-preset"
             or assay_axis_request
             or track_order_request
             or assay_color_request
@@ -430,12 +444,15 @@ class RuleFirstPlanner:
             or deterministic_font_request
         )
 
-    def _fallback(self, local: IntentResult, exc: Exception) -> IntentResult:
+    def _fallback(self, local: IntentResult, exc: Exception, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
         status = self.ai_planner.status()
         provider = PlannerRegistry.LABELS.get(str(status.get("provider")), str(status.get("provider") or "AI"))
         reason = _planner_failure_reason(exc)
         log.warning("%s planner fallback (%s): %s", provider, type(exc).__name__, str(exc)[:500])
-        if local.action != "clarify":
+        if (workspace_context or {}).get("language") == "en":
+            reply = (local.reply if not re.search(r"[\u3400-\u9fff]", local.reply) else "The local rules handled this request." if local.action != "clarify" else "Please clarify this request.")
+            reply += f" ({provider} was unavailable; local rules were used.)"
+        elif local.action != "clarify":
             reply = f"{local.reply}（{provider}{reason}，本次已由本地能力完成。）"
         else:
             reply = f"{local.reply}（{provider}{reason}；这次没有自动修改图。）"
@@ -447,7 +464,7 @@ class RuleFirstPlanner:
             planner=f"rules-fallback:{status.get('provider', 'ai')}",
         )
 
-    def _direct_answer(self, message: str) -> Optional[IntentResult]:
+    def _direct_answer(self, message: str, workspace_context: Optional[Dict[str, Any]] = None) -> Optional[IntentResult]:
         """Answer provider identity locally so the model cannot misidentify itself."""
         compact = re.sub(r"\s+", "", message).lower()
         identity_question = any(phrase in compact for phrase in (
@@ -461,7 +478,9 @@ class RuleFirstPlanner:
         model = status.get("model") or "默认模型"
         return IntentResult(
             "answer",
-            f"当前对话理解使用的是 {provider} 的 {model} 模型；自然语言由 AI 优先理解，结果再经过本地能力白名单和参数校验。",
+            (f"Chat interpretation uses {provider} model {model}. Requests are checked against local capabilities and parameter validation."
+             if (workspace_context or {}).get("language") == "en" else
+             f"当前对话理解使用的是 {provider} 的 {model} 模型；自然语言由 AI 优先理解，结果再经过本地能力白名单和参数校验。"),
             planner=f"system:{status.get('provider', 'ai')}",
         )
 
@@ -817,7 +836,7 @@ def _repair_feedback(exc: ValueError) -> str:
     return message[:500] or "上一份计划未通过本地参数校验。"
 
 
-def compile_plan(output: PlannerOutput, spec: Dict[str, Any], planner: str = "ai") -> IntentResult:
+def compile_plan(output: PlannerOutput, spec: Dict[str, Any], planner: str = "ai", language: str = "zh-CN") -> IntentResult:
     """Compile the model vocabulary into validated, allow-listed patch operations."""
 
     if output.action == "reference":
@@ -886,7 +905,13 @@ def compile_plan(output: PlannerOutput, spec: Dict[str, Any], planner: str = "ai
         operations.append(operation)
         scientific = scientific or is_scientific
         if adjustment:
-            adjustment_notes.append(adjustment)
+            if language == "en":
+                adjustment_notes.append(
+                    f"{edit.target_kind}.{edit.parameter} requested {edit.value} is outside the supported range; "
+                    f"applied {normalized_edit.value}"
+                )
+            else:
+                adjustment_notes.append(adjustment)
     registry = CapabilityRegistry()
     for call in output.calls:
         compiled = registry.compile(call, spec)
@@ -894,7 +919,7 @@ def compile_plan(output: PlannerOutput, spec: Dict[str, Any], planner: str = "ai
         scientific = scientific or compiled.requires_confirmation
     reply = output.reply
     if adjustment_notes:
-        reply = "；".join(adjustment_notes) + "。"
+        reply = ("; ".join(adjustment_notes) + ".") if language == "en" else ("；".join(adjustment_notes) + "。")
     if output.requirements:
         _validate_requirement_plan(output.requirements, operations)
         reply = _append_requirement_summary(reply, output.requirements)
@@ -1041,12 +1066,14 @@ _SYSTEM_PROMPT = """你是 CFIZZ 科研图形规划器。把用户请求转换�
 2. 优先从 available_capabilities 选择能力并放入 calls；arguments_json 必须是符合该能力参数定义的 JSON 对象字符串。
 3. target 用当前图真实结构表达目标：明确对象用 ids；“全部”用 all；“上/前 N 个”用 first；“下/后 N 个”用 last，并填写 count。可用 panel_id 和 kinds 缩小范围。
 4. 普通调参优先使用 editable_parameters 和 parameter_edits。只能逐字选择目录中存在的 target_kind、target_id 和 parameter；operation 只能是 set/increase/decrease/toggle。increase/decrease 的 value 是正的变化量。旧的简单操作仍可使用 PlannedEdit；不能修改数据源，不生成代码或路径。
-5. 不确定用户指的是哪个对象时，action=clarify，edits=[]、calls=[]，reply 用中文提出一个简短问题。
+5. 不确定用户指的是哪个对象时，action=clarify，edits=[]、calls=[]，reply 用请求语言提出一个简短问题。
 6. undo/redo/render 请求使用对应 action 且 edits=[]、calls=[]。
+6a. 用户明确要求绘图、重新绘图或导出，即使 current_figure 已满足所有参数，也必须使用 action=render，不能只用 answer。导出格式若已在 current_figure.export.formats 中，无需修改参数；若要求的格式不存在，应先说明需要补齐格式，不能声称已经导出。
+6b. 一句话包含区域、颜色、轨道顺序、导出等多项要求时，必须处理整句话。若其中某项无法安全执行，用 clarify 说明具体缺项；不能只执行区域修改并声称已完成全部要求。
 7. patch 时给出完成请求所需的最少 edits/parameter_edits/calls；PlannedEdit 未使用的值字段填 null。
 8. 分辨率、归一化和 balance 会改变科学计算；reply 必须明确说明影响。确认要求由服务端判定。
 9. 相对修改（更高、更宽等）根据 current_figure 当前数值计算合理的新绝对值。
-10. reply 用简洁中文说明将要做什么，不声称已经完成。
+10. reply 用请求语言简洁说明将要做什么，不声称已经完成。
 11. 必须结合 figure_type 和当前可见图层理解省略的对象；当当前图只有一个相关图层时，“把红蓝色换掉”“再浅一点”等默认指向该图层，不要追问轨道名称。
 12. 用户询问当前图、CFIZZ Agent 的功能、支持的修改方式或一般操作说明时，使用 action=answer，edits=[]、calls=[]，直接友好回答；不要把这类问题误判为无关请求。
 13. answer 只用于不修改图的回答。不得声称已执行修改，不得编造 current_figure 和 available_capabilities 中没有的信息。
@@ -1068,6 +1095,7 @@ _SYSTEM_PROMPT = """你是 CFIZZ 科研图形规划器。把用户请求转换�
 29. 用户说“这两个、第二个、都加上、它们”时，先结合 recent_dialogue 中最近明确提到的文件名，再结合 workspace_context.files 的 selected、sample 和 role 恢复指代。若两个同角色文件已经 selected=true，应默认用户指它们；只有候选仍不唯一时才提出一个具体澄清问题。
 30. BigWig/BED/GTF 等纯轨道工作流不要求 Hi-C。判断能否绘制时以 workspace_context.visualizations 的 status 和 available_visualizations.input_contract 为准；status=ready 表示当前勾选可生成，status=available 表示已导入文件可补选，status=missing 才是真正缺少输入。
 31. 回答当前数据或可画图形的问题时，优先引用 workspace_context 中真实的文件名、角色、勾选状态及可视化状态，并简洁说明“当前已选”“已导入但未选”“已在当前图”三者差别。不得臆造清单中不存在的数据。
+32. current_figure.data_sources 的 inspection.inspection_level=sampled 表示 chromosomes 只来自文件前部，缺少某染色体不能证明全文件没有它。若给出 requested_chromosome_present，以这个针对性完整文件检查为准；true 表示目标染色体确实存在，不能因抽样列表只有 chr1 而拒绝 chr2 请求。
 32. current_figure 只是当前版本的绘图配置，不代表 PNG 已经生成，也不能证明图片像素内容。涉及“画出来了吗”“当前画布是什么”“图与预期不一致”时先核对 workspace_context.render_evidence：png_exists=false 时必须说明当前版本无成功 PNG；job_status=failed 时报告 job_error；displayed_preview_version 与 version_id 不同时说明画布是旧版本。你是文本规划器，不能声称亲眼检查过 PNG。
 33. workspace_context.recent_operation 记录了用户最近在界面上增删的分析文件。它比更早的对话记录更新；回答或生成图形时必须以当前 files.selected 和 recent_operation.selected_files 为准，明确指出使用了哪些新文件，不得沿用历史消息中的旧文件选择。
 34. 规划绘图时按 available_visualizations 的 entrypoint、function_inputs 和 input_contract 判断能力；共享 cfizz.api.quick_plot_integrated 的 Hi-C 整合图支持 hics[*].loops_path 与 hics[*].insulation_path 同时叠加，并可保留 BigWig/GTF/BED 轨道。不要因为当前图类型叫 tracks_integrated 就声称不能添加 Loop/TAD。先查看 current_figure.data_sources[*].inspection 的列、窗口、BEDPE 坐标，再说明已有输入或具体缺口。没有绑定数据时不能声称已叠加成功。
@@ -1076,3 +1104,11 @@ _SYSTEM_PROMPT = """你是 CFIZZ 科研图形规划器。把用户请求转换�
 37. 必须将“当前图层是什么”和“当前用户选择了什么文件”分开判断。workspace_context.files[*].selected 和 recent_operation.selected_files 是当前右侧选择的依据，优先级高于历史对话和旧图的数据源；回答或绘图时引用当前文件名、样本和类型。若两者不一致，以本轮 files.selected 为当前状态，并避免沿用旧文件。
 38. 处理多项修改时，先逐项匹配 current_figure、editable_parameters、available_capabilities、available_visualizations 和 available_functions 中的真实入口/参数，再一次性输出所有可执行编辑。available_functions.runtime_verified=true 时，runtime_parameters 来自当前安装的 CFIZZ 函数签名；若为 false，不要猜测其参数。不要仅凭图类型名称判断函数能力；例如 tracks_mixed 是独立 BigWig/GTF/BED 混合轨道图，可按真实参数调整区域、轨道颜色、顺序和布局；它不等于向 Hi-C 图叠加轨道。GTF 基因筛选必须核对对应入口是否有真实参数，不能假设已有支持。只有明确要求 Hi-C 热图或当前参数确实不受支持时，才说明需要其他工作流。
 """
+
+
+def _localized_system_prompt(workspace_context: Optional[Dict[str, Any]]) -> str:
+    """Keep the planning rules fixed while selecting the reply language per request."""
+    language = (workspace_context or {}).get("language")
+    if language == "en":
+        return _SYSTEM_PROMPT + "\nThe requested language is English. Write reply, requirement details, and clarification text in English. Keep parameter names and JSON keys unchanged."
+    return _SYSTEM_PROMPT + "\n请求语言为中文；reply、requirements.detail 和澄清文字使用中文。"

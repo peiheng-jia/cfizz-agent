@@ -492,7 +492,7 @@ def build_integrated_spec(
         hic_layers.append({
             "id": f"{source_id}_layer", "kind": "hic", "source_id": source_id,
             "label": item.label, "visible": True,
-            "style": {"cmap": "Reds", "triangle_ratio": 1, "flip_vertical": index % 2 == 1},
+            "style": {"cmap": "Reds", "triangle_ratio": 1, "flip_vertical": len(hic_files) == 2 and index == 1},
         })
 
     # Keep computed CFIZZ products in the FigureSpec even when they do not
@@ -957,7 +957,12 @@ def _classify_file(path: Path, data_type: str, inspection: InspectionResult) -> 
         confidence = 0.0
         evidence.append("未识别到兼容的 CFIZZ 数据结构")
     sample, group = _sample_and_group(path.stem, assay)
-    label = _label(sample, group, assay, path.stem)
+    parent_sample = role in {"compartment", "insulation", "boundaries", "loops", "oe"} and (sample or "").casefold().split(".")[0] in {
+        "eigenvector", "gc_cov", "insulation", "boundaries", "loops", "oe"
+    }
+    if parent_sample:
+        sample = path.parent.name
+    label = f"{sample} / {path.name}" if parent_sample else _label(sample, group, assay, path.stem)
     resolutions = []
     if role == "hic":
         resolutions = sorted({int(value) for value in inspection.metadata.get("resolutions", []) if str(value).isdigit()})
@@ -1280,21 +1285,20 @@ def _capabilities(files: list[DatasetFile]) -> list[Dict[str, Any]]:
         ])
     if "hic" in roles and "compartment" in roles:
         capabilities.append({"id": "compartment", "label": "A/B Compartment", "ready": True})
+        capabilities.append({"id": "compartment_multi", "label": "多样本 Compartment 对比", "ready": True})
     if "hic" in roles and "loops" in roles:
         capabilities.extend([
             {"id": "loop_heatmap", "label": "Loop 标注热图", "ready": True},
-            {"id": "loop_apa", "label": "Loop APA", "ready": True},
+            {"id": "loop_integrated", "label": "整合布局 Loop 标注热图", "ready": True},
         ])
     if "hic" in roles and ({"signal", "gene_annotation", "intervals"} & roles):
         capabilities.append({"id": "integrated", "label": "多组学整合图", "ready": True, "figure_type": "hic_triangle"})
     if "insulation" in roles:
         capabilities.append({"id": "tad_multi", "label": "多样本 TAD 对比", "ready": "hic" in roles})
-    if "boundaries" in roles and "hic" in roles:
-        capabilities.append({"id": "tad_boundary_pileup", "label": "TAD Boundary Pileup", "ready": True})
     if "loops" in roles and "hic" in roles:
         capabilities.extend([
             {"id": "loop_multi", "label": "多样本 Loop 区域对比", "ready": True},
-            {"id": "loop_apa_multi", "label": "多样本 Loop APA", "ready": True},
+            {"id": "loop_integrated_multi", "label": "多样本整合布局 Loop 对比", "ready": True},
         ])
     return capabilities
 

@@ -120,9 +120,10 @@ class FigureSpecValidator:
         layout.setdefault("font_size", 5)
 
         export = spec.setdefault("export", {})
-        export.setdefault("formats", ["svg", "png", "pdf"])
-        export.setdefault("dpi", 300)
-        export.setdefault("output_basename", spec.get("figure_id", "cfizz_figure"))
+        if isinstance(export, dict):
+            export.setdefault("formats", ["svg", "png", "pdf"])
+            export.setdefault("dpi", 300)
+            export.setdefault("output_basename", spec.get("figure_id", "cfizz_figure"))
 
     def _validate_shape(self, spec: Dict[str, Any], issues: List[ValidationIssue]) -> None:
         if spec.get("figure_type") not in READY_FIGURE_TYPE_IDS:
@@ -133,6 +134,13 @@ class FigureSpecValidator:
         for key in ("figure_id", "title", "data_sources", "viewport", "panels"):
             if key not in spec:
                 self._error(issues, "missing_field", f"$.{key}", f"缺少必填字段：{key}。")
+
+        export_options = spec.get("export")
+        formats = export_options.get("formats") if isinstance(export_options, dict) else None
+        if (not isinstance(formats, list) or not formats
+                or any(not isinstance(item, str) or item not in {"svg", "png", "pdf"} for item in formats)
+                or len(formats) != len(set(formats))):
+            self._error(issues, "invalid_export_formats", "$.export.formats", "导出格式必须是不重复的 SVG、PNG、PDF 列表。")
 
         viewport = spec.get("viewport", {})
         if isinstance(viewport, dict):
@@ -249,6 +257,8 @@ class FigureSpecValidator:
                 self._error(issues, "missing_visible_hic", "$.panels", "当前图至少需要一个可见 Hi-C 图层。")
 
         analysis = spec.get("analysis", {})
+        if not isinstance(analysis.get("shared_color_scale", True), bool):
+            self._error(issues, "invalid_color_scale", "$.analysis.shared_color_scale", "Shared color scale must be true or false.")
         if analysis.get("normalization") not in {"raw", "oe", "log2_oe"}:
             self._error(issues, "invalid_normalization", "$.analysis.normalization", "不支持该归一化方式。")
         resolution = analysis.get("resolution")

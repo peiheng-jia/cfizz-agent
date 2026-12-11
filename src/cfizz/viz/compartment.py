@@ -2,6 +2,8 @@
 Compartment visualization module for cfizz package.
 """
 
+from cfizz.viz.render_options import save_rendered_figure, shared_color_scale
+
 import os
 import numpy as np
 import pandas as pd
@@ -427,7 +429,7 @@ def plot_eigenvector(
         ax.set_title(title)
     
     if save_path:
-        fig.savefig(save_path, dpi=dpi, bbox_inches='tight')
+        save_rendered_figure(fig, save_path, dpi=dpi, bbox_inches='tight')
     
     return fig
 
@@ -553,6 +555,7 @@ def plot_multi_compartment(
     
     # 绘制所有样本的热图和 E1 柱状图
     sc = None
+    mappables = []
     for result in results:
         if result['status'] == 'success':
             idx = result['idx']
@@ -570,9 +573,16 @@ def plot_multi_compartment(
             
             # 绘制热图
             masked_matrix = log2_and_mask(result['oe_matrix'])
-            norm = Normalize(vmin=vmin, vmax=vmax, clip=True)
+            local_min, local_max = vmin, vmax
+            if not shared_color_scale():
+                values = np.asarray(masked_matrix.compressed())
+                values = values[np.isfinite(values)]
+                limit = max(float(np.percentile(np.abs(values), 95)), 0.001) if values.size else 1.0
+                local_min, local_max = -limit, limit
+            norm = Normalize(vmin=local_min, vmax=local_max, clip=True)
             sc = ax_heat.imshow(masked_matrix, cmap=cmap, aspect='auto', interpolation='none', norm=norm)
             
+            mappables.append((sc, sample_name))
             # 设置坐标轴
             xmin, xmax, ymin, ymax = setup_axes(ax_heat)
             
@@ -605,24 +615,20 @@ def plot_multi_compartment(
             
             add_bar_coordinates(ax_bar, show_labels=(idx==0), fontsize=5, label="EV1")
     
-    # 添加颜色条
-    if sc is not None:
+    for index, (mappable, name) in enumerate(mappables[:1] if shared_color_scale() else mappables):
+        low, high = mappable.norm.vmin, mappable.norm.vmax
         setup_diff_colorbar(
-            fig=fig,
-            sc=sc,
-            vmin=vmin,
-            vmax=vmax,
+            fig=fig, sc=mappable, vmin=low, vmax=high,
             colorbar_left=layout['colorbar_left'],
-            colorbar_bottom=0.8,
+            colorbar_bottom=0.8 if shared_color_scale() else 0.1 + index * 0.8 / len(mappables),
             colorbar_width=layout['colorbar_width_relative'],
-            colorbar_height=0.15,
-            max_label=str(vmax),
-            min_label=str(vmin),
-            label_text='log2(obs/exp)',
-            tick_fontsize=5,
-            label_fontsize=5
+            colorbar_height=0.15 if shared_color_scale() else min(0.15, 0.5 / len(mappables)),
+            max_label=f"{high:.2g}", min_label=f"{low:.2g}",
+            label_text="log2(obs/exp)", tick_fontsize=5, label_fontsize=5,
         )
-    
+        if not shared_color_scale():
+            fig.axes[-1].set_title(name, fontsize=5)
+
     # Save the same official CFIZZ figure in all Agent-supported formats.
     from .layout import save_figure_multi_format
     target = f"{output_prefix}_{group_name}" if group_name and group_name not in output_prefix else output_prefix

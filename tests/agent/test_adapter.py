@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from cfizz.agent import CfizzRenderAdapter, DataInspector, FigurePatchEngine, FigureSpecValidator
+from cfizz.agent.intent import SimpleIntentInterpreter
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +38,20 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(request.kwargs["tracks"][0]["labels"], True)
         self.assertEqual(request.kwargs["tracks"][1]["labels"], False)
         self.assertEqual(request.kwargs["tracks"][-1]["max_value"], 10)
+
+    def test_publication_preset_reaches_integrated_renderer(self):
+        patch = SimpleIntentInterpreter().interpret("publication-ready", self.spec).patch
+        preset_spec = FigurePatchEngine().apply(self.spec, patch).spec
+        with tempfile.TemporaryDirectory() as output_dir:
+            request = CfizzRenderAdapter(FigureSpecValidator(), output_dir).build_request(
+                preset_spec, inspect_files=False,
+            )
+        self.assertEqual(request.kwargs["width_cm"], 14.5)
+        self.assertEqual(request.kwargs["left_margin_cm"], 1.5)
+        self.assertEqual(request.kwargs["right_margin_cm"], 2)
+        self.assertEqual(request.kwargs["font_size"], 6)
+        self.assertEqual(request.kwargs["dpi"], 600)
+        self.assertEqual(request.kwargs["formats"], ["svg", "pdf"])
 
     def test_render_request_preserves_requested_track_order_and_assay_colors(self):
         ordered_ids = [
@@ -204,7 +219,7 @@ class AdapterTests(unittest.TestCase):
         inspector = DataInspector([str(PROJECT_ROOT)])
         validator = FigureSpecValidator(inspector)
         spec = json.loads(json.dumps(self.spec))
-        spec["figure_type"] = "tracks_signal"
+        spec["figure_type"] = "tracks_mixed"
         layer = next(
             layer for panel in spec["panels"] for layer in panel["layers"]
             if layer["kind"] == "bigwig"
@@ -251,47 +266,14 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(request.kwargs["formats"], ("svg", "png"))
         self.assertEqual(request.kwargs["plot_size"], 4)
 
-    def test_compartment_diff_scatter_forwards_palette_to_cfizz(self):
+    def test_retired_compartment_scatter_is_rejected(self):
         inspector = DataInspector([str(PROJECT_ROOT)])
         validator = FigureSpecValidator(inspector)
         spec = json.loads(json.dumps(self.spec))
         spec["figure_type"] = "compartment_diff_scatter"
-        spec["data_sources"].extend([
-            {
-                "id": "control_e1", "type": "compartment_tsv",
-                "path": "demo/results/control.100kb.E1.tsv", "sample": "control",
-            },
-            {
-                "id": "treatment_e1", "type": "compartment_tsv",
-                "path": "demo/results/treatment.100kb.E1.tsv", "sample": "treatment",
-            },
-        ])
-        spec["workflow_source_ids"] = ["control_e1", "treatment_e1"]
-        spec["workflow_options"] = {
-            "stable_a_color": "#0072B2",
-            "stable_b_color": "#009E73",
-            "a_to_b_color": "#E69F00",
-            "b_to_a_color": "#D55E00",
-            "control_density_color": "#56B4E9",
-            "treatment_density_color": "#CC79A7",
-            "point_size": 2.5,
-            "point_alpha": 0.65,
-            "density_alpha": 0.35,
-            "width_cm": 9,
-            "height_cm": 7,
-            "font_size": 8,
-            "show_counts": False,
-        }
         with tempfile.TemporaryDirectory() as output_dir:
-            request = CfizzRenderAdapter(validator, output_dir).build_request(
-                spec, inspect_files=False,
-            )
-
-        self.assertEqual(request.entrypoint, "cfizz.api.analyze_compartment_difference")
-        self.assertTrue(request.kwargs["control_e1_path"].endswith("control.100kb.E1.tsv"))
-        self.assertTrue(request.kwargs["treatment_e1_path"].endswith("treatment.100kb.E1.tsv"))
-        for key, value in spec["workflow_options"].items():
-            self.assertEqual(request.kwargs[key], value)
+            with self.assertRaisesRegex(ValueError, "尚未接入"):
+                CfizzRenderAdapter(validator, output_dir).build_request(spec, inspect_files=False)
 
     def test_loop_workflow_forwards_marker_options_to_official_cfizz_api(self):
         """Loop marker edits must reach CFIZZ as loop_size, not triangle_ratio."""
@@ -437,7 +419,6 @@ class AdapterTests(unittest.TestCase):
                 ("tad_insulation", "quick_plot_integrated", 10_000),
                 ("compartment", "plot_hic_compartment", 100_000),
                 ("loop_heatmap", "plot_hic_loops", 10_000),
-                ("loop_apa", "plot_hic_loop_apa", 10_000),
             ):
                 spec = json.loads(json.dumps(self.spec))
                 spec["data_sources"][0]["path"] = source
@@ -516,56 +497,14 @@ class AdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "可选窗口：50 kb、100 kb、500 kb"):
                 CfizzRenderAdapter(validator, output_dir).build_request(spec)
 
-    def test_saddle_uses_e1_grid_before_starting_the_expensive_workflow(self):
+    def test_retired_saddle_is_rejected(self):
         inspector = DataInspector([str(PROJECT_ROOT)])
         validator = FigureSpecValidator(inspector)
-        hic_path = PROJECT_ROOT / "demo/cases/2121401/1_2_pairs_result/51_5/51_5_1000.mcool"
-        e1_path = PROJECT_ROOT / (
-            "demo/cases/2121401/1_3_hicviz_output/1_computation/compartment/"
-            "1_1.51_5_1000.51_5_1000.100kb.E1.tsv"
-        )
-        if not hic_path.exists() or not e1_path.exists():
-            self.skipTest("local Saddle inputs are not installed")
-
         spec = json.loads(json.dumps(self.spec))
-        hic_source = next(source for source in spec["data_sources"] if source["type"] == "mcool")
-        hic_source.update({
-            "path": str(hic_path),
-            "sample": "51_5_1000",
-            "label": "51_5_1000",
-        })
-        hic_layer = next(
-            layer for panel in spec["panels"] for layer in panel["layers"]
-            if layer["kind"] == "hic" and layer["source_id"] == hic_source["id"]
-        )
-        spec["data_sources"] = [
-            hic_source,
-            {
-                "id": "compartment_1",
-                "type": "compartment_tsv",
-                "path": str(e1_path),
-                "sample": "51_5_1000",
-                "label": "51_5_1000 E1",
-                "role": "compartment",
-            },
-        ]
-        spec["panels"] = [{
-            "id": "hic_panel", "kind": "hic_heatmap", "layers": [hic_layer],
-        }]
         spec["figure_type"] = "compartment_saddle"
-        spec["analysis"]["resolution"] = 5_000
-        spec["workflow_source_ids"] = [hic_source["id"], "compartment_1"]
-
         with tempfile.TemporaryDirectory() as output_dir:
-            request = CfizzRenderAdapter(validator, output_dir).build_request(spec)
-
-        self.assertEqual(request.entrypoint, "cfizz.api.generate_single_saddle")
-        self.assertTrue(request.kwargs["cool_file"].endswith("::/resolutions/100000"))
-        self.assertEqual(request.kwargs["output_prefix"], request.output_prefix)
-        self.assertEqual(
-            request.expected_artifacts,
-            [f"{request.output_prefix}.{extension}" for extension in spec["export"]["formats"]],
-        )
+            with self.assertRaisesRegex(ValueError, "尚未接入"):
+                CfizzRenderAdapter(validator, output_dir).build_request(spec, inspect_files=False)
 
     def test_tad_diff_region_accepts_one_ordinary_boundary_grid_per_hic(self):
         """The differential workflow may use paired ordinary boundary grids.
