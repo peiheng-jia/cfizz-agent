@@ -38,7 +38,9 @@ _STANDALONE_TRACK_FIGURE_TYPES = frozenset({
     "tracks_mixed",
 })
 _COMPOSITE_FIGURE_TYPES = _INTEGRATED_FIGURE_TYPES | _STANDALONE_TRACK_FIGURE_TYPES
-_LAYOUT_FIGURE_TYPES = _ALL_FIGURE_TYPES
+_LAYOUT_FIGURE_TYPES = _COMPOSITE_FIGURE_TYPES | frozenset({
+    "loop_integrated", "loop_integrated_multi", "tad_multi",
+})
 SHARED_COLOR_FIGURE_TYPES = (_INTEGRATED_FIGURE_TYPES | frozenset({"hic_multi", "tad_multi", "loop_multi", "loop_diff_region", "compartment_multi", "compartment_diff_region"})) - frozenset({"tracks_mixed"})
 _DPI_FIGURE_TYPES = _ALL_FIGURE_TYPES
 
@@ -104,6 +106,8 @@ def _group_for(parameter: str) -> str:
 
 
 _BASE_DEFINITIONS = (
+    ParameterDefinition("analysis", "mask_diagonal", "boolean", "方形 Loop 图遮罩主对角线及两侧各 2 个 bin",
+                        default=False, figure_types=frozenset({"loop_heatmap", "loop_multi", "loop_diff_region"})),
     ParameterDefinition("analysis", "shared_color_scale", "boolean", "Use a common heatmap color scale across samples.", default=True, figure_types=SHARED_COLOR_FIGURE_TYPES),
     ParameterDefinition("figure", "title", "string", "工作区与图标题", figure_types=_ALL_FIGURE_TYPES),
     ParameterDefinition(
@@ -144,6 +148,10 @@ _BASE_DEFINITIONS = (
     ParameterDefinition(
         "export", "formats", "format_list", "导出格式（SVG、PNG、PDF）",
         enum=("svg", "png", "pdf"), figure_types=_ALL_FIGURE_TYPES,
+    ),
+    ParameterDefinition(
+        "export", "preserve_canvas", "boolean", "保留原始画布尺寸，不增加上下留白",
+        default=False, figure_types=_LAYOUT_FIGURE_TYPES | frozenset({"tad_diff_region"}),
     ),
     ParameterDefinition("panel", "label", "string", "面板标题", figure_types=_COMPOSITE_FIGURE_TYPES),
     ParameterDefinition(
@@ -216,6 +224,8 @@ _LAYER_STYLE_DEFINITIONS = (
         "layer", "style.boundary_alpha", "number", "TAD 边界透明度", 0, 1, layer_kinds=frozenset({"hic"}), default=0.9,
         figure_types=frozenset({"tad_insulation", "tad_diff_region", "tracks_integrated"}),
     ),
+    ParameterDefinition("layer", "style.line_color", "string", "Insulation score line color", layer_kinds=frozenset({"hic"}), default="#1f77b4", figure_types=frozenset({"tad_insulation"})),
+    ParameterDefinition("layer", "style.boundary_color", "string", "Insulation boundary marker color", layer_kinds=frozenset({"hic"}), default="#d62728", figure_types=frozenset({"tad_insulation"})),
     # These are direct CFIZZ single-figure arguments.  They are deliberately
     # scoped so a marker-size request cannot be confused with triangle height
     # on an unrelated Hi-C figure.
@@ -280,7 +290,7 @@ _WORKFLOW_DEFINITIONS = (
     # A/B compartment regional comparison.
     ParameterDefinition("figure", "workflow_options.vmin", "number", "Compartment 色标下限", -100, 100, default=-2, figure_types=frozenset({'compartment_diff_region'})),
     ParameterDefinition("figure", "workflow_options.vmax", "number", "Compartment 色标上限", -100, 100, default=2, figure_types=frozenset({'compartment_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.plot_size", "number", "Compartment 子图尺寸", 0.5, 50, default=3.0, figure_types=frozenset({'compartment_diff_region'})),
+    ParameterDefinition("figure", "workflow_options.plot_size", "number", "Compartment 子图尺寸", 0.5, 50, default=3.0, figure_types=frozenset({'compartment_diff_region', 'compartment_multi'})),
     ParameterDefinition("figure", "workflow_options.bar_height_ratio", "number", "E1 轨道高度比例", 0.05, 2, default=0.3, figure_types=frozenset({'compartment_diff_region'})),
 
     # Differential compartment scatter categories and marginal densities.

@@ -130,9 +130,9 @@ def discover_companion(source_path: str | Path, kind: str, chrom: Optional[str] 
             elif kind == "oe":
                 if path.suffix.lower() not in {".txt", ".npy"} or not ("observed_expected_normalized" in name or ".oe." in name):
                     continue
+                if chrom and not re.search(rf"(?<![a-z0-9]){re.escape(chrom.lower())}(?![a-z0-9])", name):
+                    continue
                 score = 90
-                if chrom and chrom.lower() in name:
-                    score += 80
             elif kind == "insulation":
                 if path.suffix.lower() != ".tsv" or "insulation" not in name:
                     continue
@@ -1110,3 +1110,38 @@ def suggest_selected_viewport(
 
     aligned_start, aligned_end = _align_viewport_range(start, end, resolution)
     return ViewportSuggestion(aligned_start, aligned_end, f"已选 {kind} 文件无可用坐标，保留当前范围", "fallback", tuple(parsed_paths))
+
+
+def valid_oe_matrix(path, source, chrom, resolution, balance):
+    """Only reuse a full chromosome matrix with matching provenance."""
+    import json
+    import numpy as np
+    import cooler
+
+    path = Path(path)
+    if path.suffix.lower() != ".npy":
+        return False
+    try:
+        meta = json.loads(path.with_name(path.stem + "_meta.json").read_text())
+        if not isinstance(meta, dict) or (
+            meta.get("chrom") != chrom or meta.get("resolution") != resolution
+            or meta.get("balance") is not balance
+            or Path(meta["mcool_path"]).resolve() != Path(source).resolve()
+            or meta.get("start_pos") != 0
+        ):
+            return False
+        uri = str(source)
+        if uri.lower().endswith(".mcool"):
+            uri += f"::/resolutions/{resolution}"
+        matrix = cooler.Cooler(uri)
+        length = int(matrix.chromsizes[chrom])
+        bins = math.ceil(length / resolution)
+        # CFIZZ cooltools O/E drops the final partial bin before computing expected.
+        if (meta.get("stats") or {}).get("method") == "cooltools.expected_cis":
+            bins = length // resolution
+        data = np.load(path, mmap_mode="r", allow_pickle=False)
+        return (matrix.binsize == resolution and meta.get("end_pos") == length
+                and meta.get("shape") == [bins, bins] and data.shape == (bins, bins)
+                and data.dtype.kind in "fiu")
+    except (OSError, ValueError, KeyError, TypeError, EOFError, AttributeError):
+        return False

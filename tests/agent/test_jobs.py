@@ -10,6 +10,53 @@ from cfizz.agent.jobs import RenderJobManager, RenderOutcome
 
 
 class RenderJobManagerTests(unittest.TestCase):
+    def test_submit_binds_metadata_and_snapshot(self):
+        from cfizz.agent.jobs import spec_digest
+        spec = dict(analysis=dict(resolution="auto"), data_sources=[{"id": "a"}],
+                    panels=[dict(layers=[dict(kind="hic"), dict(kind="genes")])])
+        release = threading.Event()
+        rendered = []
+        def render(session_id, version_id, submitted):
+            release.wait(5)
+            rendered.append(spec_digest(submitted))
+            return RenderOutcome(True, [], resolution=5000)
+        manager = RenderJobManager(render)
+        try:
+            job = manager.submit("s", "v0001", spec)
+            self.assertEqual(job.spec_hash, spec_digest(spec))
+            self.assertEqual((job.n_files, job.n_tracks), (1, 1))
+            spec["analysis"]["resolution"] = 25000
+            release.set()
+            manager.executor.shutdown(wait=True)
+            self.assertEqual(rendered, [job.spec_hash])
+            self.assertEqual(manager.get(job.job_id).resolution, 5000)
+        finally:
+            release.set()
+            manager.shutdown()
+
+    def test_new_layout_only_replaces_queued_layout_in_same_session(self):
+        release = threading.Event()
+        rendered = []
+
+        def render(session_id, version_id, spec):
+            release.wait(10)
+            rendered.append((session_id, version_id))
+            return RenderOutcome(True, [])
+
+        manager = RenderJobManager(render)
+        try:
+            manager.submit("view", "v1", {})
+            stale = manager.submit("view", "v2", {}, layout_edit=True)
+            manager.submit("other", "v1", {}, layout_edit=True)
+            manager.submit("view", "v3", {}, layout_edit=True)
+            self.assertEqual(manager.get(stale.job_id).status, "cancelled")
+            release.set()
+            manager.executor.shutdown(wait=True)
+            self.assertEqual(rendered, [("view", "v1"), ("other", "v1"), ("view", "v3")])
+        finally:
+            release.set()
+            manager.shutdown()
+
     def test_latest_attempt_is_scoped_to_session_and_version(self):
         manager = RenderJobManager(lambda *_: RenderOutcome(True, []))
         try:

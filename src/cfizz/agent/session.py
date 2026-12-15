@@ -58,6 +58,8 @@ class FigureSession:
             )
         ]
         self._cursor = 0
+        # Rendered versions keep their artifact directories after branching.
+        self._next_version = 2
 
     @property
     def current(self) -> FigureRevision:
@@ -66,6 +68,9 @@ class FigureSession:
     @property
     def current_spec(self) -> Dict[str, Any]:
         return deepcopy(self.current.spec)
+
+    def version_matches(self, version_id: str, spec: Mapping[str, Any]) -> bool:
+        return any(r.version_id == version_id and r.spec == spec for r in self._revisions)
 
     @property
     def can_undo(self) -> bool:
@@ -98,7 +103,8 @@ class FigureSession:
             raise ValueError(f"新的 FigureSpec 无效：{messages}")
         if self.can_redo:
             self._revisions = self._revisions[: self._cursor + 1]
-        next_number = int(self._revisions[-1].version_id[1:]) + 1
+        next_number = self._next_version
+        self._next_version += 1
         revision = FigureRevision(
             version_id=f"v{next_number:04d}",
             parent_version_id=self.current.version_id,
@@ -153,6 +159,7 @@ class FigureSession:
         return {
             "session_id": self.session_id,
             "cursor": self._cursor,
+            "next_version": self._next_version,
             "revisions": [revision.to_dict() for revision in self._revisions],
         }
 
@@ -181,6 +188,9 @@ class FigureSession:
             revision_data["spec"] = validation.resolved_spec
             revisions.append(FigureRevision(**revision_data))
         instance._revisions = revisions
+        instance._next_version = max(
+            int(data.get("next_version", 1)), max(int(r.version_id[1:]) for r in revisions) + 1
+        )
         cursor = data.get("cursor", len(instance._revisions) - 1)
         if not isinstance(cursor, int) or not 0 <= cursor < len(instance._revisions):
             raise ValueError("会话 cursor 无效。")
@@ -188,7 +198,8 @@ class FigureSession:
         return instance
 
     def _revision_from_result(self, result: PatchResult, patch: Dict[str, Any]) -> FigureRevision:
-        next_number = int(self._revisions[-1].version_id[1:]) + 1
+        next_number = self._next_version
+        self._next_version += 1
         return FigureRevision(
             version_id=f"v{next_number:04d}",
             parent_version_id=self.current.version_id,

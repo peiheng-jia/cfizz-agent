@@ -39,7 +39,7 @@ jobs:
         run: |
           smoke_env="${RUNNER_TEMP}/cfizz-wheel-${{ matrix.python-version }}"
           python -m venv "${smoke_env}"
-          wheel_path="$(find dist -maxdepth 1 -name 'cfizz-*.whl' -print -quit)"
+          wheel_path="$(find dist -maxdepth 1 -name 'cfizz_agent-*.whl' -print -quit)"
           "${smoke_env}/bin/python" -m pip install --upgrade pip
           "${smoke_env}/bin/python" -m pip install "${wheel_path}[agent]"
           cd "$(mktemp -d)"

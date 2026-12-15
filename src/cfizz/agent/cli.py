@@ -72,6 +72,15 @@ def check_installation() -> bool:
         except Exception as exc:  # Import errors can be raised by binary dependencies too.
             failures.append(f"{label}（{module_name}）：{exc}")
 
+    try:
+        from .upstream import configured_root, COMMIT
+        if configured_root() is None:
+            failures.append("未找到固定版本 CFIZZ，请运行 cfizz-install-renderer。")
+        else:
+            print(f"  CFIZZ: {COMMIT[:12]}")
+    except (ValueError, OSError) as exc:
+        failures.append(str(exc))
+
     missing_resources = []
     for label, path in resource_checks():
         if not path.is_file() or path.stat().st_size <= 0:
@@ -106,7 +115,7 @@ def check_installation() -> bool:
         print("\n检查失败：", file=sys.stderr)
         for failure in failures:
             print(f"  - {failure}", file=sys.stderr)
-        print("\n请在 Python 3.11 的 Linux/macOS/WSL2 环境重新安装 cfizz[agent]。", file=sys.stderr)
+        print("\n请在 Python 3.11 的 Linux/macOS/WSL2 环境重新安装 cfizz-agent 及固定版本的 cfizz。", file=sys.stderr)
         return False
 
     print(f"  依赖：{len(_REQUIRED_MODULES)} 项正常")

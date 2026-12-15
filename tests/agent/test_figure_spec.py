@@ -50,6 +50,12 @@ def minimal_spec():
 
 
 class FigureSpecValidatorTests(unittest.TestCase):
+    def test_diagonal_mask_must_be_boolean(self):
+        spec = minimal_spec()
+        spec["analysis"] = {"mask_diagonal": "false"}
+        result = FigureSpecValidator().validate(spec, inspect_files=False)
+        self.assertIn("invalid_diagonal_mask", [issue.code for issue in result.errors])
+
     def test_export_formats_reject_invalid_or_duplicate_values(self):
         for formats in ([], ["png", "png"], ["eps"], "png"):
             with self.subTest(formats=formats):

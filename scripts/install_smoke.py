@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from importlib.metadata import distribution
 import os
 from pathlib import Path
 import socket
@@ -29,6 +30,17 @@ def _available_port() -> int:
 
 
 def main() -> int:
+    from cfizz.agent import upstream
+
+    package = distribution("cfizz-agent")
+    bundled = [str(path) for path in package.files if path.parts[0] == "cfizz" and path.parts[1] != "agent"]
+    if bundled:
+        raise RuntimeError(f"Agent wheel contains upstream files: {bundled[:3]}")
+    if not any(upstream.COMMIT in requirement for requirement in package.requires):
+        raise RuntimeError("The Agent wheel must depend on the pinned CFIZZ commit")
+    root = upstream.configured_root()
+    if not root:
+        raise RuntimeError("Verified CFIZZ dependency missing")
     port = _available_port()
     with tempfile.TemporaryDirectory(prefix="cfizz-installed-smoke-") as temporary:
         root = Path(temporary)
@@ -91,7 +103,11 @@ def main() -> int:
             if not {".svg", ".png"}.issubset(suffixes):
                 raise RuntimeError(f"Demo artifacts are incomplete: {job.get('artifacts')}")
 
-            print("Installed-wheel smoke test passed: health, hg38, FOXJ1 SVG and PNG")
+            manifest_path, = runtime.rglob("render_manifest.json")
+            renderer = json.loads(manifest_path.read_text(encoding="utf-8"))["renderer"]
+            if renderer.get("name") != "canonical" or renderer.get("commit") != upstream.COMMIT:
+                raise RuntimeError(f"Unexpected installed renderer: {renderer}")
+            print("Installed-wheel smoke test passed: pinned CFIZZ, health, hg38, FOXJ1 SVG and PNG")
             return 0
         except Exception:
             if log_path.is_file():

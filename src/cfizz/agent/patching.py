@@ -18,9 +18,9 @@ _IMPACT_ORDER = {
 _UPDATABLE_FIELDS = {
     "figure": {"title", "intent_summary", "figure_type", "workflow_source_ids", "workflow_options"},
     "viewport": {"chrom", "start", "end", "focus_label"},
-    "analysis": {"resolution", "balance", "normalization", "shared_color_scale"},
+    "analysis": {"resolution", "balance", "normalization", "shared_color_scale", "mask_diagonal"},
     "layout": {"width_cm", "gap_cm", "left_margin_cm", "right_margin_cm", "font_size"},
-    "export": {"formats", "dpi", "output_basename"},
+    "export": {"formats", "dpi", "output_basename", "preserve_canvas"},
     "source": {"path", "sample", "label", "annotation_source_path"},
     "panel": {"label", "height_cm"},
     "layer": {"label", "visible", "height_cm", "style"},

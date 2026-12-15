@@ -79,17 +79,15 @@ def plot_track_files(
     """Render validated BigWig/GTF/BED configs via CFIZZ ``quick_plot``."""
     from cfizz.api.integrated.tracks.simple import GenomeRange, quick_plot
 
-    outputs = []
-    for fmt in formats:
-        target = f"{output}.{fmt}"
-        quick_plot(
-            tracks=tracks,
-            region=GenomeRange(chrom, start, end),
-            output=target,
-            **kwargs,
-        )
-        outputs.append(target)
-    return outputs
+    formats = tuple(formats)
+    quick_plot(
+        tracks=tracks,
+        region=GenomeRange(chrom, start, end),
+        output=output,
+        formats=formats,
+        **kwargs,
+    )
+    return [f"{output}.{fmt}" for fmt in formats]
 
 
 def generate_multi_heatmap(*args: Any, **kwargs: Any):

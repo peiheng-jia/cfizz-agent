@@ -8,7 +8,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional
 
 from .figure_spec import FigureSpecValidator, ValidationResult
-from .companions import companion_resolution, discover_companion, is_differential_tad_table
+from .companions import valid_oe_matrix, companion_resolution, discover_companion, is_differential_tad_table
 from .insulation_windows import select_insulation_window
 from .parameters import (
     effective_workflow_options,
@@ -128,6 +128,7 @@ class RenderResult:
     request: RenderRequest
     error: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
+    axis_ranges: Dict[str, Any] = field(default_factory=dict)
 
 
 class CfizzRenderAdapter:
@@ -142,6 +143,9 @@ class CfizzRenderAdapter:
         self.validator = validator
         self.output_root = Path(output_root).expanduser().resolve()
         self.renderer = renderer
+        self.backend = {}
+        self.cache_root = None
+        self.cache_events = []
 
     def build_request(self, spec: Dict[str, Any], inspect_files: bool = True) -> RenderRequest:
         validation = self.validator.validate(spec, inspect_files=inspect_files)
@@ -182,51 +186,8 @@ class CfizzRenderAdapter:
         if resolution == "auto":
             raise ValueError("无法自动确定分辨率；请安装 cooler 以读取 mcool 元数据，或明确指定分辨率。")
 
-        if figure_type == "tad_insulation":
-            # Match every Hi-C source to its own insulation file.  This is the
-            # contract in CFIZZ's multi-sample TAD example; reusing sample 1's
-            # boundaries for every panel is scientifically wrong.
-            explicit_insulations = [item for item in sources.values() if item.get("type") == "insulation_tsv"]
-            discovered_resolutions = set()
-            for index, layer in enumerate(hic_layers):
-                source = sources[layer["source_id"]]
-                source_path = str(self.validator.inspector.resolve_path(source["path"])) if self.validator.inspector else source["path"]
-                sample_tokens = {
-                    str(value).lower() for value in (source.get("sample"), source.get("label"), Path(source_path).stem)
-                    if value
-                }
-                matched = [item for item in explicit_insulations if str(item.get("sample") or item.get("label") or "").lower() in sample_tokens]
-                if not matched and len(hic_layers) == 1 and len(explicit_insulations) == 1:
-                    matched = explicit_insulations
-                if matched:
-                    item = matched[0]
-                    insulation_path = str(self.validator.inspector.resolve_path(item["path"])) if self.validator.inspector else item["path"]
-                    insulation_resolution = item.get("resolution")
-                else:
-                    companion = discover_companion(source_path, "insulation")
-                    if companion is None:
-                        raise ValueError(
-                            f"未找到与第 {index + 1} 个样本 {Path(source_path).name} 匹配的 CFIZZ insulation TSV；"
-                            "多样本 TAD 图要求每个 Hi-C 样本绑定自己的 insulation 文件。"
-                        )
-                    insulation_path = str(companion.path)
-                    insulation_resolution = companion.resolution
-                if insulation_resolution:
-                    discovered_resolutions.add(int(insulation_resolution))
-                tad_style = layer.setdefault("style", {})
-                window_size = select_insulation_window((insulation_path,), tad_style.get("window_size"))
-                tad_style.update({
-                    "triangle_ratio": 1,
-                    "flip_vertical": bool(index % 2) if len(hic_layers) == 2 else False,
-                    "insulation_path": insulation_path,
-                    "window_size": window_size,
-                    "boundary_cmap": tad_style.get("boundary_cmap", "Blues_r"),
-                    "boundary_alpha": tad_style.get("boundary_alpha", 0.9),
-                })
-            if len(discovered_resolutions) > 1:
-                raise ValueError("多样本 insulation 文件的分辨率不一致，不能放在同一张 CFIZZ TAD 对比图中。")
-            if discovered_resolutions:
-                resolution = discovered_resolutions.pop()
+        if figure_type == "tad_insulation" and len(hic_layers) != 1:
+            raise ValueError("Hi-C + insulation 联合图需要且只能选择一个 Hi-C 和一个 Insulation TSV。")
         elif figure_type == "loop_heatmap" and len(hic_layers) > 1:
             for index, layer in enumerate(hic_layers):
                 source = sources[layer["source_id"]]
@@ -389,7 +350,7 @@ class CfizzRenderAdapter:
                 raw_path = str(existing_path or match["path"])
                 source_path = str(self.validator.inspector.resolve_path(raw_path)) if self.validator.inspector else raw_path
                 if self.validator.inspector:
-                    report = self.validator.inspector.inspect(raw_path, match.get("type") if match else None)
+                    report = self.validator.inspector.inspect(raw_path, "loop_tsv" if role == "loops" else "insulation_tsv")
                     if not report.usable:
                         raise ValueError(f"{Path(source_path).name} 无法读取：{report.error}")
                     metadata = report.metadata
@@ -453,22 +414,7 @@ class CfizzRenderAdapter:
         kwargs: Dict[str, Any] = {}
         expected = [f"{output_prefix}.{fmt}" for fmt in formats]
 
-        if figure_type == "tad_insulation":
-            insulations = typed("insulation_tsv")
-            if len(insulations) != 1 or len(hic_sources) != 1:
-                raise ValueError("Hi-C + insulation 联合图需要且只能选择一个 Hi-C 和一个 Insulation TSV。")
-            source_path = path(insulations[0])
-            requested_window = (resolved.get("workflow_options") or {}).get("window_size")
-            window_size = select_insulation_window((source_path,), requested_window)
-            entrypoint = "cfizz.api.plot_hic_insulation"
-            kwargs = {
-                "source_path": path(hic_sources[0]), "companion_path": source_path,
-                "chrom": common["chrom"], "start": common["start"], "end": common["end"],
-                "resolution": common["resolution"], "balance": common["balance"],
-                "window_size": window_size, "output": output_prefix,
-                "dpi": export.get("dpi", 300), "formats": tuple(formats),
-            }
-        elif figure_type == "tad_score":
+        if figure_type == "tad_score":
             insulations = typed("insulation_tsv")
             if len(insulations) != 1:
                 raise ValueError("TAD 绝缘分数曲线需要且只能选择一个 Insulation TSV。")
@@ -929,6 +875,10 @@ class CfizzRenderAdapter:
             )
             for hic in kwargs["hics"]:
                 hic["window_size"] = window_size
+        elif figure_type in {"loop_integrated", "loop_integrated_multi"}:
+            # Explicit None bypasses CFIZZ's percentile limits and lets the
+            # largest diagonal bin set the scale for the entire heatmap.
+            kwargs.update({key: options[key] for key in ("vmin", "vmax") if options.get(key) is not None})
         else:
             kwargs.update(self._validated_workflow_options(figure_type, resolved.get("workflow_options") or {}))
         if figure_type == "tad_diff_region":
@@ -1113,24 +1063,61 @@ class CfizzRenderAdapter:
         progress("loading_renderer", 18)
         self.output_root.mkdir(parents=True, exist_ok=True)
         try:
-            renderer = self.renderer or self._load_renderer(request.entrypoint)
-            figure_type = str(spec.get("figure_type") or "")
-            if figure_type == "compartment_saddle":
-                progress("aggregating_contacts", 25)
-            elif figure_type in _WORKFLOW_FIGURE_TYPES:
-                progress("running_analysis", 25)
+            from . import upstream
+            from functools import partial
+
+            self.cache_events.clear()
+            self.backend = {}
+            figure_type = request.validation.resolved_spec["figure_type"]
+            # Some legacy sessions kept the single-loop ID for a two-layer triangle.
+            backend_type = ("loop_integrated_multi" if figure_type == "loop_heatmap"
+                            and request.entrypoint == "cfizz.api.quick_plot_integrated" else figure_type)
+            if self.renderer is not None:
+                self.backend = {"name": "custom"}
+                renderer = self.renderer
             else:
-                progress("reading_and_rendering", 25)
-            from cfizz.viz.render_options import render_options
-            with render_options(
-                layout=spec.get("layout", {}),
-                native_layout=request.entrypoint in {"cfizz.api.quick_plot_integrated", "cfizz.api.plot_track_files"},
-                shared_color_scale=spec.get("analysis", {}).get("shared_color_scale", True),
-                dpi=spec.get("export", {}).get("dpi", 300),
-            ) as presentation:
+                root = upstream.select_backend(backend_type, spec, args=request.kwargs)
+                if backend_type in upstream.COMPARTMENT_TYPES:
+                    progress("preparing_oe", 20)
+                    from .oe_cache import prepare_compartment
+                    cache = self.cache_root or self.output_root / ".compartment_cache"
+                    prepare_compartment(request, cache, spec["analysis"].get("normalization", "raw"), self.cache_events)
+                analysis = spec.get("analysis", {})
+                export = spec.get("export", {})
+                options = dict(font_size=spec.get("layout", {}).get("font_size", 5),
+                               shared_color_scale=analysis.get("shared_color_scale", True))
+                self.backend = {"name": "canonical", "commit": upstream.COMMIT,
+                                "callable": upstream.callable_name(backend_type)}
+                if backend_type in upstream.INTEGRATED_TYPES or backend_type == "tracks_mixed":
+                    options["preserve_canvas"] = export.get("preserve_canvas", False)
+                if backend_type in upstream.LOOP_TYPES:
+                    options["mask_diagonal"] = analysis.get("mask_diagonal", False)
+                    self.backend.update(overlay="cfizz.viz.loop.add_loops_to_heatmap",
+                                        mask_diagonal=options["mask_diagonal"])
+                    if backend_type != "loop_heatmap":
+                        options["formats"] = [Path(path).suffix[1:] for path in request.expected_artifacts]
+                if backend_type in upstream.COMPARTMENT_TYPES and backend_type != "compartment":
+                    options.update(output=request.output_prefix, formats=export.get("formats", ["png", "svg", "pdf"]),
+                                   dpi=export.get("dpi", 300))
+                if backend_type == "tad_insulation":
+                    self.backend.update(name="hybrid", upstream_functions=[
+                        "cfizz.io.read_cooler", "cfizz.io.insulation.read_insulation_scores",
+                        "cfizz.api.integrated.heatmap_tracks._plot_rotated_heatmap",
+                        "cfizz.api.integrated.heatmap_tracks._plot_tad_boundaries_on_heatmap",
+                    ])
+                renderer = partial(upstream.render, root, backend_type, **options)
+            progress("running_analysis" if figure_type in _WORKFLOW_FIGURE_TYPES else "reading_and_rendering", 25)
+            if figure_type in {"loop_diff_region", "tad_diff_region"} and spec.get("metadata", {}).get("comparison"):
+                from tempfile import TemporaryDirectory
+                from .regions import event_render_args
+
+                with TemporaryDirectory() as directory:
+                    renderer_result = renderer(**event_render_args(spec, request.kwargs, directory))
+            else:
                 renderer_result = renderer(**request.kwargs)
         except Exception as exc:
             return RenderResult(False, [], request, f"绘图失败：{exc}")
+        presentation = renderer_result if isinstance(renderer_result, dict) else {}
         progress("verifying_outputs", 94)
         if isinstance(renderer_result, dict) and str(renderer_result.get("status", "")).casefold() in {
             "error", "failed", "failure",
@@ -1152,7 +1139,8 @@ class CfizzRenderAdapter:
             names = ", ".join(Path(path).name for path in missing)
             return RenderResult(False, artifacts, request, f"绘图过程结束，但没有生成预期文件：{names}")
         progress("publishing_artifacts", 98)
-        return RenderResult(True, artifacts, request, warnings=presentation.get("warnings", []))
+        return RenderResult(True, artifacts, request, warnings=presentation.get("warnings", []),
+                            axis_ranges=presentation.get("axis_ranges", {}))
 
     def _build_single_cooler_request(
         self,
@@ -1191,7 +1179,7 @@ class CfizzRenderAdapter:
             else:
                 kind = (
                     "compartment" if figure_type == "compartment"
-                    else "loops"
+                    else "insulation" if figure_type == "tad_insulation" else "loops"
                 )
                 companion = discover_companion(source_path, kind)
                 if companion is None:
@@ -1202,7 +1190,7 @@ class CfizzRenderAdapter:
                     raise ValueError(f"未找到与 {Path(source_path).name} 匹配的{requirement}；请把配套文件放在样本目录或 output 目录。")
                 companion_path = str(companion.path)
                 companion_resolution = companion.resolution
-            if companion_resolution:
+            if companion_resolution and (figure_type != "tad_insulation" or not explicit):
                 resolution = companion_resolution
             if figure_type == "compartment":
                 explicit_oe = next((item for item in sources.values()
@@ -1210,9 +1198,16 @@ class CfizzRenderAdapter:
                 if explicit_oe is not None:
                     oe_companion_path = str(self.validator.inspector.resolve_path(explicit_oe["path"])) if self.validator.inspector else explicit_oe["path"]
                 else:
-                    oe_companion = discover_companion(source_path, "oe", chrom=viewport["chrom"])
+                    oe_companion = None if self.cache_root else discover_companion(source_path, "oe", chrom=viewport["chrom"])
                     if oe_companion is not None:
                         oe_companion_path = str(oe_companion.path)
+                if oe_companion_path and not valid_oe_matrix(
+                    oe_companion_path, source_path, viewport["chrom"], resolution,
+                    resolved["analysis"].get("balance", True),
+                ):
+                    if explicit_oe is not None:
+                        raise ValueError("O/E 数据或元数据与当前样本、染色体、分辨率、平衡设置或矩阵尺寸不匹配。请移除该文件后自动计算。")
+                    oe_companion_path = None
         export = resolved["export"]
         output_basename = self._safe_basename(export.get("output_basename", resolved["figure_id"]))
         output_prefix = str(self.output_root / output_basename)
@@ -1227,13 +1222,14 @@ class CfizzRenderAdapter:
             entrypoint=entrypoints[figure_type],
             kwargs={
                 "source_path": source_path,
+                "sample_name": hic_layer.get("label") or source.get("sample") or Path(source_path).stem,
                 "companion_path": companion_path,
                 "oe_companion_path": oe_companion_path,
                 "chrom": viewport["chrom"],
                 "start": viewport["start"],
                 "end": viewport["end"],
                 "resolution": resolution,
-                "window_size": select_insulation_window((companion_path,), hic_style.get("window_size")) if figure_type == "tad_insulation" else None,
+                "window_size": select_insulation_window((companion_path,), hic_style.get("window_size")) if figure_type == "tad_insulation" else hic_style.get("window_size", 100_000),
                 "balance": resolved["analysis"].get("balance", True),
                 "output": output_prefix,
                 "dpi": export.get("dpi", 300),
@@ -1252,7 +1248,8 @@ class CfizzRenderAdapter:
                 "window": hic_style.get("window", 5),
                 "corner_size": hic_style.get("corner_size", 3),
                 "min_distance": hic_style.get("min_distance", 10),
-                "window_size": hic_style.get("window_size", 100_000),
+                "boundary_cmap": hic_style.get("boundary_cmap", "Blues_r"),
+                "boundary_alpha": hic_style.get("boundary_alpha", 0.9),
                 "color": hic_style.get("line_color", "#1f77b4"),
                 "boundary_color": hic_style.get("boundary_color", "#d62728"),
                 "boundary_width": hic_style.get("boundary_width", 2),
@@ -1265,17 +1262,6 @@ class CfizzRenderAdapter:
             expected_artifacts=[f"{output_prefix}.{extension}" for extension in formats],
             validation=validation,
         )
-
-    @staticmethod
-    def _load_renderer(entrypoint: str) -> Callable[..., Any]:
-        try:
-            if not entrypoint.startswith("cfizz.api."):
-                raise RuntimeError(f"Agent 只允许调用 CFIZZ 正式 API：{entrypoint}")
-            import cfizz.api as public_api
-            name = entrypoint.rsplit(".", 1)[-1]
-            return getattr(public_api, name)
-        except (ImportError, AttributeError) as exc:
-            raise RuntimeError(f"缺少 cfizz 绘图依赖：{exc}") from exc
 
     @staticmethod
     def _safe_basename(value: str) -> str:

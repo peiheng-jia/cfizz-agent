@@ -147,7 +147,7 @@ class CapabilityTests(unittest.TestCase):
             arguments_json='{"mode":"by_assay"}',
         )
         compiled = CapabilityRegistry().compile(call, spec)
-        groups = {operation["target_id"]: operation["value"] for operation in compiled.operations}
+        groups = {operation["target_id"]: operation["value"] for operation in compiled.operations if operation["field"] == "style.y_scale_group"}
         self.assertEqual(groups["atac_normal_layer"], groups["atac_variant_layer"])
         self.assertEqual(groups["ctcf_normal_layer"], groups["ctcf_variant_layer"])
         self.assertNotEqual(groups["atac_normal_layer"], groups["ctcf_normal_layer"])
@@ -157,7 +157,7 @@ class CapabilityTests(unittest.TestCase):
         spec = load_spec()
         result = SimpleIntentInterpreter().interpret("按照测序技术类型选定 y 轴最大值，一种测序技术保持一致", spec)
         self.assertEqual(result.action, "patch")
-        values = {operation["target_id"]: operation["value"] for operation in result.patch["operations"]}
+        values = {operation["target_id"]: operation["value"] for operation in result.patch["operations"] if operation["field"] == "style.y_scale_group"}
         self.assertEqual(values["atac_normal_layer"], values["atac_variant_layer"])
         self.assertNotEqual(values["atac_normal_layer"], values["ctcf_normal_layer"])
         self.assertNotEqual(values["ctcf_normal_layer"], values["rna_normal_layer"])
@@ -174,7 +174,10 @@ class CapabilityTests(unittest.TestCase):
             {"ax": axes[1], "group": "g", "minimum": 1, "maximum": 12},
             {"ax": axes[2], "group": None, "minimum": 2, "maximum": 3},
         ]
-        HeatmapTracks._finalize_track_y_axes(records, formatter=lambda value: str(value), font_size=5)
+        from cfizz.viz.render_options import render_options
+        with render_options(axis_ranges={}) as result:
+            HeatmapTracks._finalize_track_y_axes(records, formatter=str, font_size=5)
+        self.assertEqual(result["axis_ranges"], {"g": {"min": 0, "max": 12, "labels": ["0", "12"]}})
         self.assertEqual(axes[0].get_ylim(), (0.0, 12.0))
         self.assertEqual(axes[1].get_ylim(), (0.0, 12.0))
         self.assertEqual(axes[2].get_ylim(), (2.0, 3.0))

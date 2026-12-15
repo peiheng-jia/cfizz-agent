@@ -438,7 +438,9 @@ class DataInspector:
                     ):
                         boundary_rows += 1
                 parsed_rows += 1
-                if parsed_rows >= self.max_text_rows:
+                if parsed_rows >= self.max_text_rows and data_type not in {
+                    "loop_tsv", "bedpe", "insulation_tsv", "tad_tsv", "compartment_tsv"
+                }:
                     truncated = True
                     break
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+import json
 from typing import Any, Dict, Optional
 
 from .capabilities import CapabilityCall, CapabilityRegistry, TargetSelector
@@ -517,12 +518,12 @@ class SimpleIntentInterpreter:
     def _parse_shared_y_axis(self, text: str, spec: Dict[str, Any]) -> Optional[IntentResult]:
         lowered = text.lower()
         mentions_axis = any(token in lowered for token in ("y轴", "y 轴", "纵轴", "y-axis", "y axis"))
-        wants_shared = any(token in lowered for token in ("一致", "统一", "相同", "共享", "共用", "同一个"))
-        wants_independent = any(token in lowered for token in ("取消", "独立", "分别", "各自"))
+        wants_shared = any(token in lowered for token in ("一致", "统一", "相同", "共享", "共用", "同一个", "share", "sync"))
+        wants_independent = any(token in lowered for token in ("取消", "独立", "分别", "各自", "independent"))
         if not mentions_axis or not (wants_shared or wants_independent):
             return None
 
-        count = self._parse_count(text)
+        count = self._parse_count(re.sub(r"h[234]k[0-9]+(?:ac|me[123]?)?", "", lowered))
         panel = self._match_panel(text, spec)
         if panel is None and any(token in lowered for token in ("下面", "下方", "底部", "最后")):
             numeric_panels = [
@@ -548,9 +549,17 @@ class SimpleIntentInterpreter:
             return IntentResult("clarify", "共享 y 轴至少需要两条数值轨道。")
 
         wants_by_assay = any(token in lowered for token in (
-            "测序技术", "技术类型", "测序类型", "每种技术", "每类", "各类", "同类型", "同一种",
+            "测序技术", "技术类型", "测序类型", "每种技术", "每类", "各类", "同类型", "同一种", "同类", "组学信号分类", "按类型", "按组学", "by assay", "per assay",
         ))
+        if wants_shared and wants_by_assay and not any(word in lowered for word in ("取消", "独立", "independent")):
+            wants_independent = False
         mode = "independent" if wants_independent else "by_assay" if wants_by_assay else "auto"
+        zero = mode == "by_assay" and re.search(
+            r"(?:最小值|下限|min(?:imum)?)\s*(?:统一)?\s*(?:设为|为|是|=|:|at|to)?\s*0(?![.0-9])", lowered
+        )
+        arguments = {"mode": mode}
+        if zero:
+            arguments["min_value"] = 0
         call = CapabilityCall(
             capability_id="tracks.sync_y_axis",
             target=TargetSelector(
@@ -560,11 +569,13 @@ class SimpleIntentInterpreter:
                 panel_id=panel["id"],
                 kinds=["bigwig"],
             ),
-            arguments_json=f'{{"mode":"{mode}"}}',
+            arguments_json=json.dumps(arguments),
         )
         compiled = CapabilityRegistry().compile(call, spec)
         labels = "、".join(str(layer.get("label") or layer["id"]) for layer in selected)
         action = "恢复各自独立缩放" if wants_independent else "按测序技术分别统一 y 轴范围" if wants_by_assay else "统一 y 轴范围"
+        if zero:
+            action += "，各组下限为 0，上限按当前区域自动计算"
         return IntentResult(
             "patch",
             f"将为 {labels} {action}。",

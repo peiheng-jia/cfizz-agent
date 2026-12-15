@@ -99,7 +99,7 @@ class FigureSpecValidator:
         return ValidationResult(resolved_spec=resolved, issues=issues, inspections=inspections)
 
     @staticmethod
-    def choose_resolution(region_size: int, available: Sequence[int], target_bins: int = 300) -> int:
+    def choose_resolution(region_size: int, available: Sequence[int], target_bins: int = 200) -> int:
         if not available:
             raise ValueError("没有可用分辨率")
         ideal = max(1, region_size // target_bins)
@@ -136,6 +136,8 @@ class FigureSpecValidator:
                 self._error(issues, "missing_field", f"$.{key}", f"缺少必填字段：{key}。")
 
         export_options = spec.get("export")
+        if isinstance(export_options, dict) and not isinstance(export_options.get("preserve_canvas", False), bool):
+            self._error(issues, "invalid_canvas_mode", "$.export.preserve_canvas", "保留画布尺寸必须为布尔值。")
         formats = export_options.get("formats") if isinstance(export_options, dict) else None
         if (not isinstance(formats, list) or not formats
                 or any(not isinstance(item, str) or item not in {"svg", "png", "pdf"} for item in formats)
@@ -257,6 +259,8 @@ class FigureSpecValidator:
                 self._error(issues, "missing_visible_hic", "$.panels", "当前图至少需要一个可见 Hi-C 图层。")
 
         analysis = spec.get("analysis", {})
+        if not isinstance(analysis.get("mask_diagonal", False), bool):
+            self._error(issues, "invalid_diagonal_mask", "$.analysis.mask_diagonal", "对角线遮罩必须为布尔值。")
         if not isinstance(analysis.get("shared_color_scale", True), bool):
             self._error(issues, "invalid_color_scale", "$.analysis.shared_color_scale", "Shared color scale must be true or false.")
         if analysis.get("normalization") not in {"raw", "oe", "log2_oe"}:
@@ -344,7 +348,7 @@ class FigureSpecValidator:
                 )
             )
         elif isinstance(requested, int) and shared and requested not in shared:
-            nearest = self.choose_resolution(max(1, requested * 300), shared)
+            nearest = min(shared, key=lambda value: (abs(value - requested), value))
             self._error(
                 issues,
                 "resolution_unavailable",

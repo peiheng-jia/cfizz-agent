@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CFIZZ Agent</title>
     <link rel="icon" type="image/png" href="/assets/cfizz-brand-mark.png?v=1">
-    <link rel="stylesheet" href="/assets/app.css?v=56">
+    <link rel="stylesheet" href="/assets/app.css?v=62">
 </head>
 <body>
   <main class="workspace">
@@ -150,6 +150,7 @@
           <div class="status"><span id="statusDot"></span><span id="statusText">等待开始</span></div>
         </div>
       </header>
+      <small id="omittedTracks" role="status" hidden></small>
       <div class="figure-stage">
       <div id="canvas" class="canvas empty">
         <div id="emptyState" class="empty-state"><img class="empty-brand-mark" src="/assets/cfizz-brand-mark.png?v=1" alt="" aria-hidden="true"><strong data-i18n="startConversation">尚未生成图形</strong><p data-i18n="emptyHint">导入数据或载入示例后，当前图和历史版本将在这里显示。</p></div>
@@ -159,8 +160,8 @@
             <div class="spinner" aria-hidden="true"></div>
             <strong id="renderTitle">正在生成图形</strong>
             <p id="renderDetail">正在准备数据与绘图参数……</p>
-            <div class="render-progress-heading"><span id="renderStage">准备任务</span><strong id="renderProgressText">约 0%</strong></div>
-            <div id="renderProgressTrack" class="progress-track" role="progressbar" aria-label="预计绘图进度" data-i18n-aria="ariaRenderProgress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="renderProgressBar"></span></div>
+            <div class="render-progress-heading"><span id="renderStage">准备任务</span><strong id="renderProgressText"></strong></div>
+            <div id="renderProgressTrack" class="progress-track" role="progressbar" aria-label="预计绘图进度" data-i18n-aria="ariaRenderProgress" aria-valuemin="0" aria-valuemax="100"><span id="renderProgressBar"></span></div>
             <div class="render-time-row"><small id="renderElapsed">已用时 0 秒</small><small id="renderEta">正在估算剩余时间</small></div>
             <button id="cancelRender" class="render-cancel" type="button" data-i18n="cancelRender">取消生成</button>
           </div>
@@ -172,6 +173,7 @@
       </aside>
       </div>
       <footer class="figure-footer">
+        <button id="addOverlays" type="button" hidden data-i18n="addOverlays">添加 TAD / Loop 标注</button>
         <details id="figureSettings" class="figure-settings" hidden>
           <summary data-i18n="layoutSettings">版式与比较</summary>
           <div class="figure-settings-body">
@@ -339,6 +341,35 @@
                 <footer class="dialog-footer data-dialog-footer"><button id="confirmDataDialog" type="button" class="primary" data-dialog-close="dataDialog" data-i18n="done">完成</button></footer>
               </div>
             </dialog>
-    <script src="/assets/app.js?v=96"></script>
+    <dialog id="overlayDialog" class="settings-dialog" aria-labelledby="overlayTitle">
+      <header class="dialog-header">
+        <h2 id="overlayTitle" data-i18n="addOverlays">添加 TAD / Loop 标注</h2>
+        <button type="button" data-dialog-close="overlayDialog" data-i18n="close">关闭</button>
+      </header>
+      <form id="overlayForm">
+        <p id="overlayHint"></p>
+        <div id="overlayRows"></div>
+        <label><input type="checkbox" id="confirmOverlays" required> <span data-i18n="confirmPairing"></span></label>
+        <small id="overlayError" role="alert"></small>
+        <button type="submit" class="primary" id="applyOverlays" disabled></button>
+      </form>
+    </dialog>
+    <dialog id="regionPicker" class="settings-dialog" aria-labelledby="regionTitle">
+      <header class="dialog-header"><h2 id="regionTitle"></h2><button type="button" data-dialog-close="regionPicker" data-i18n="close">关闭</button></header>
+      <section class="region-fields">
+        <select id="regionControl" aria-label="Control"></select>
+        <p id="regionNote" role="status"></p>
+        <input type="search" id="regionFilter">
+        <div class="region-page"><button type="button" id="regionPrev"></button><small id="regionCount"></small><button type="button" id="regionNext"></button></div>
+        <fieldset id="regionBatch" class="region-page">
+          <label><span id="regionLimitLabel"></span> <input id="regionLimit" type="number" min="1" step="1" value="5"></label>
+          <button id="regionByType" type="button"></button>
+          <button id="regionClear" type="button"></button>
+        </fieldset>
+        <fieldset id="regionList"></fieldset>
+        <button class="primary" id="regionRun" type="button" disabled></button>
+      </section>
+    </dialog>
+    <script src="/assets/app.js?v=105"></script>
 </body>
 </html>

@@ -73,3 +73,15 @@ def test_nested_patch_failure_retains_field_paths_and_recovery():
     assert "$.viewport.end" in translated
     assert "positive integer or auto" in translated
     assert "no changes were saved" in translated
+
+
+def test_pairing_and_legacy_switch_summary():
+    from types import SimpleNamespace
+    from cfizz.agent.localization import english_message, revision_summary
+
+    message = english_message("该工作流需要先确认每个 Hi-C 样本对应的分析结果。建议配对：a.mcool → a.tsv。")
+    assert message.endswith("Suggested pairings: a.mcool → a.tsv.")
+    revision = SimpleNamespace(summary="figure.figure_type = tracks_integrated", spec={"figure_type": "tracks_integrated"},
+                               patch={"operations": [{"target_kind": "figure", "field": "figure_type"},
+                                                     {"target_kind": "figure", "field": "title", "value": "整合图"}]})
+    assert revision_summary(revision, "en") == "Switched to Integrated Hi-C multi-omics view"

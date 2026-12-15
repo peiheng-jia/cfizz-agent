@@ -16,10 +16,10 @@ RUN sed -i \
       -e "s|http://deb.debian.org/debian|${DEBIAN_MIRROR}|g" \
       /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends build-essential \
+    && apt-get install -y --no-install-recommends build-essential git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml MANIFEST.in README.md LICENSE ./
+COPY pyproject.toml setup.cfg MANIFEST.in README.md LICENSE ./
 COPY src ./src
 
 RUN python -m pip install --upgrade pip setuptools wheel \
@@ -37,7 +37,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY --from=builder /wheels /wheels
-RUN python -m pip install --no-index --find-links=/wheels "cfizz[agent]" \
+RUN python -m pip install --no-index --no-deps /wheels/*.whl \
     && cfizz-agent --check \
     && rm -rf /wheels
 

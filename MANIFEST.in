@@ -2,8 +2,8 @@ include README.md
 include CONTRIBUTING.md
 include LICENSE
 include pyproject.toml
-recursive-include src/cfizz *.py
-recursive-include src/cfizz *.md
+recursive-include src/cfizz/agent *.py
+recursive-include src/cfizz_bridge *.py
 include src/cfizz/agent/capabilities.json
 recursive-include src/cfizz/agent/static *.html *.css *.js *.png
 recursive-include src/cfizz/agent/resources *

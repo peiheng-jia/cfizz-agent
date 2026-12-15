@@ -29,17 +29,18 @@ def test_shared_and_independent_scales_have_matching_colorbars():
     plt.close("all")
 
 
-def test_layout_preserves_data_and_physical_export_size(tmp_path):
+def test_export_preserves_renderer_geometry_and_data(tmp_path):
     fig = plot_multi_heatmap([np.eye(10)], sample_names=["sample"])
+    size = fig.get_size_inches().copy()
+    bounds = fig.axes[0].get_position().bounds
     data = fig.axes[0].images[0].get_array().copy()
     limits = fig.axes[0].get_xlim(), fig.axes[0].get_ylim()
     with render_options(layout={"width_cm": 12, "left_margin_cm": 2, "right_margin_cm": 3, "font_size": 8}, dpi=100):
         save_rendered_figure(fig, tmp_path / "layout.svg")
         save_rendered_figure(fig, tmp_path / "layout.png")
-    assert fig.get_size_inches()[0] * 2.54 == pytest.approx(17)
+    np.testing.assert_allclose(fig.get_size_inches(), size)
     ax = fig.axes[0]
-    assert ax.get_position().width * 17 == pytest.approx(12)
-    assert ax.get_position().x0 * 17 == pytest.approx(2)
+    assert ax.get_position().bounds == pytest.approx(bounds)
     np.testing.assert_array_equal(ax.images[0].get_array(), data)
     assert (ax.get_xlim(), ax.get_ylim()) == limits
     assert ax.texts[0].get_fontsize() == 8
@@ -142,3 +143,14 @@ def test_track_defaults_inherit_base_font_but_explicit_fonts_win():
         explicit = SimpleTrack("b.bw", "bigwig", fontsize=11)
     assert default.config.fontsize == 7
     assert explicit.config.fontsize == 11
+
+
+def test_native_canvas_opt_in_preserves_dimensions_and_warns_on_clipping(tmp_path):
+    from PIL import Image
+    fig = plt.figure(figsize=(3, 2))
+    fig.text(.5, 1.05, "Label", clip_on=False)
+    with render_options(native_layout=True, preserve_canvas=True, dpi=100) as options:
+        save_rendered_figure(fig, tmp_path / "native.png")
+        assert options["warnings"]
+    assert Image.open(tmp_path / "native.png").size == (300, 200)
+    plt.close(fig)

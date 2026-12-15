@@ -54,6 +54,12 @@ class FigureSessionTests(unittest.TestCase):
         self.assertFalse(session.can_redo)
         self.assertEqual(current_color(session), "#222222")
         self.assertEqual(len(session.history()), 2)
+        self.assertEqual(session.current.version_id, "v0003")
+        self.assertEqual(session.current.parent_version_id, "v0001")
+        restored = FigureSession.from_dict(session.to_dict())
+        restored.undo()
+        self.assertEqual(restored.replace_spec(load_spec()).version_id, "v0004")
+        self.assertEqual(restored.current.parent_version_id, "v0001")
 
     def test_session_round_trip(self):
         session = FigureSession("figure_demo", load_spec())

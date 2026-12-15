@@ -65,6 +65,7 @@ def test_compartment_preview_uses_e1_grid_and_parent_sample_names():
 def test_loop_integrated_multi_binds_each_sample_and_flips_second():
     spec, request = asyncio.run(_preview("loop_integrated_multi", "loops", 10_000))
     assert request.entrypoint == "cfizz.api.quick_plot_integrated"
+    assert "vmin" not in request.kwargs and "vmax" not in request.kwargs
     assert request.kwargs["n_tracks"] == 0
     assert request.kwargs["tracks"] == []
     hics = request.kwargs["hics"]
@@ -72,9 +73,10 @@ def test_loop_integrated_multi_binds_each_sample_and_flips_second():
     assert [Path(item["loops_path"]).name for item in hics] == [
         "hiPSC_nor_chr17.10k.loops.txt", "hiPSC_var_chr17.10k.loops.txt",
     ]
-    spec["workflow_options"] = {"triangle_ratio": 0.8}
+    spec["workflow_options"] = {"triangle_ratio": 0.8, "vmin": 0, "vmax": 0.003}
     with TemporaryDirectory() as runtime:
         edited = CfizzRenderAdapter(FigureSpecValidator(), runtime).build_request(spec, inspect_files=False)
+    assert edited.kwargs["vmin"] == 0 and edited.kwargs["vmax"] == 0.003
     assert [item["triangle_ratio"] for item in edited.kwargs["hics"]] == [0.8, 0.8]
     assert [item["flip_vertical"] for item in edited.kwargs["hics"]] == [False, True]
     for panel in spec["panels"]:

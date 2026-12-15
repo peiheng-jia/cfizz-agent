@@ -118,12 +118,19 @@ def localize_intent(result, language):
 
 
 def revision_summary(revision, language):
-    if language != "en" or not has_chinese(revision.summary):
+    if language != "en":
+        return revision.summary
+    operations = (revision.patch or {}).get("operations", [])
+    if not operations and not has_chinese(revision.summary):
         return revision.summary
     from .figure_types import figure_type_catalog
     label = next((item["label"] for item in figure_type_catalog("en") if item["id"] == revision.spec.get("figure_type")), "figure")
-    if revision.patch and revision.patch.get("operations"):
-        return describe_operations(revision.patch)
+    if operations:
+        if any(op.get("target_kind") == "figure" and op.get("field") == "figure_type" for op in operations):
+            return "Switched to " + label
+        fields = list(dict.fromkeys(str(op.get("field") or op.get("op", "figure")).replace("_", " ")
+                                    for op in operations))
+        return "Updated " + ", ".join(fields[:3]) + (" and more" if len(fields) > 3 else "")
     if revision.parent_version_id is None:
         return "Created " + label
     return "Loaded " + label + " from selected data"

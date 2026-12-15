@@ -1,7 +1,6 @@
 # CFIZZ Agent visualization coverage
 
-Updated 2026-12-11. This document describes the Agent catalogue, not the full
-CFIZZ Python/CLI catalogue. Every render uses an allow-listed CFIZZ entrypoint.
+Updated 2026-12-15. This document describes the 17 visualization workflows in the Agent.
 
 ## Supported catalogue
 
@@ -18,10 +17,12 @@ conversation workflows**, and **7 categories**.
 | Tracks | `tracks_integrated`, `tracks_mixed` |
 | Altered-feature visualization | `compartment_diff_region`, `tad_diff_region`, `loop_diff_region` |
 
-The three Altered-feature views display precomputed regional results. Saddle,
-pileup, APA and differential computation/classification are available through
-CFIZZ CLI/Python, not through the Agent. Pure BigWig/GTF/BED figures use
-`tracks_mixed`; Hi-C figures with additional tracks use `tracks_integrated`.
+The Altered-feature views let users select candidate regions from per-sample
+inputs. Loop pairs use exact anchors, TAD boundaries use a shared window, and
+Compartment candidates use E1 bins. These comparisons describe detected events.
+Saddle, pileup and APA are available through the CFIZZ CLI or Python API.
+Use `tracks_mixed` for BigWig/GTF/BED figures or `tracks_integrated` for tracks
+alongside Hi-C.
 
 The two integrated Loop types use `quick_plot_integrated` with `n_tracks=0`.
 Each Hi-C sample must have its own Loop input. Their default triangle ratio is
@@ -37,10 +38,6 @@ files. This also applies to `compartment_diff_region`.
 
 ## Parameters and presets
 
-The current registry contains **90 editable definitions**. Counts refer to definitions, not the number of
-instances across layers. The handoff estimate of approximately 87 predates the
-export-format, integrated Loop triangle-ratio and shared-scale additions.
-
 `GET /api/visualization-parameters?figure_type=loop_integrated_multi` returns
 parameter templates. `GET /api/sessions/{session_id}/parameters` includes current
 values, defaults, bounds and supported operations. Scientific parameter changes require confirmation.
@@ -48,37 +45,30 @@ values, defaults, bounds and supported operations. Scientific parameter changes 
 Presets are available through chat (`publication_preset`, `comparison_preset`,
 `loop_preset`) and applicable controls in the figure footer:
 
-- Publication: all supported figure families use 14.5 cm plotting width plus
-  1.5/2 cm margins (18 cm total), 6 pt fonts, 600 DPI, SVG and PDF export.
+- The publication preset applies the width and margins supported by the selected
+  layout, 6 pt fonts, 600 DPI, SVG and PDF export.
 - Comparison: preserves region/resolution, shares numeric track axes by assay,
   and applies the two-sample triangular orientation where editable. Different
   histone marks are distinct assays; unknown assays remain independent.
 - Loop: blue markers, alpha 0.6, marker size 12, and triangle ratio 1.0 where
   the selected workflow supports these settings.
 
-Width, left/right margins and font controls are supported for all 17 figure
-types. Gap controls are exposed for integrated layouts. Non-integrated figures
-retain data limits and aspect ratios when their physical layout changes.
-Vertical canvas space expands to fit axes and text; the requested plotting
-width and horizontal margins remain exact. Raster and vector exports use the
-same layout. Numeric track axis groups work in both integrated and standalone
-track figures.
+The Agent wheel depends on the pinned CFIZZ commit `8b2ca00` and contains
+only the Agent and its integration helpers. All 17 figure profiles use that
+verified dependency. The joint insulation panel combines CFIZZ heatmaps and
+boundaries with the Agent's score curve. Each manifest records the actual
+callable and commit under `renderer`.
 
-**Shared scales:** the heatmap scale switch is editable. Shared mode uses the
-existing common limits; independent mode uses per-sample limits and a labeled
-colorbar for each sample. Compartment keeps a common E1 axis even when heatmap
-scales are independent. The comparison preset restores shared scales.
+Integrated figures accept plot width, margins and gap before layout. Square
+heatmaps use the upstream panel size. No export rescales axes. Integrated and
+track-only exports add space for labels by default. Set `export.preserve_canvas`
+to retain the exact native canvas and receive warnings for clipped labels.
 
-**Clipping diagnostics:** before saving, the renderer measures text bounds.
-Horizontal clipping produces an actionable warning delivered through the
-render worker, job API and UI. Small-margin notices remain early heuristics.
-
-**Renderer extension:** on the user's follow-up request to finish the remaining
-items, the implementation now extends CFIZZ rendering as well as the Agent.
-The scoped `cfizz.viz.render_options.render_options` API carries presentation
-settings without process-global monkeypatches. Calls outside that context
-retain their previous defaults. This is an explicit scope expansion from the
-handoff's original Agent-only proposal; it is not a benchmark-only adjustment.
+Independent heatmap scales use one labeled colorbar per sample. Compartment
+retains a common E1 axis. Both integrated and standalone tracks support grouped
+numeric axes. Square Loop heatmaps retain the original diagonal by default.
+Set `analysis.mask_diagonal` to hide the central five diagonals for comparison
+with earlier exports.
 
 ## Language and data management
 

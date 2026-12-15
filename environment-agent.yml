@@ -12,6 +12,7 @@ channels:
 
 dependencies:
   - python=3.11
+  - git
   - pip>=24
   - numpy>=1.26,<2
   - pandas>=2,<3
@@ -26,4 +27,4 @@ dependencies:
   - pybigwig>=0.3
   - pysam>=0.22
   - pip:
-      - -e .[agent]
+      - ".[agent]"

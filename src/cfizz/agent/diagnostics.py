@@ -2,6 +2,16 @@
 import re
 
 _MESSAGES = {
+    "当前图形不支持叠加 TAD 或 Loop 标注。": "This figure does not support TAD or Loop overlays.",
+    "请确认每个可见 Hi-C 样本的文件配对。": "Confirm a pairing for each visible Hi-C sample.",
+    "请为每个样本选择相同类型的标注。": "Select the same overlay types for each sample.",
+    "每个样本需要单独的标注文件。": "Each sample needs a separate overlay file.",
+    "Loop 标注需要无表头的六列 BEDPE 坐标。": "Loop overlays require six headerless BEDPE coordinates.",
+    "图形版本已变化，请重新打开标注对话框。": "Figure changed. Reopen the overlay dialog.",
+    "请先从右侧导入标注文件。": "Import the overlay files first.",
+    "所选 BigWig 文件没有共同染色体。": "The selected BigWig files have no chromosome in common.",
+    "所选区域超出 BigWig 染色体范围。": "The requested region falls outside the selected BigWig chromosome bounds.",
+    "O/E 数据或元数据与当前样本、染色体、分辨率、平衡设置或矩阵尺寸不匹配。请移除该文件后自动计算。": "The O/E matrix or metadata does not match the sample, chromosome, resolution, balancing or dimensions. Remove the file to compute O/E automatically.",
     "当前 heatmap 适配器仅支持 raw；O/E 将在下一阶段接入。": "This heatmap adapter supports raw matrices only. Choose a Compartment visualization for O/E.",
     "当前渲染器至少需要一个可见 Hi-C 图层。": "The renderer requires at least one visible Hi-C layer.",
     "当前渲染器至少需要一个可见 Hi-C 图层；不能隐藏唯一的 Hi-C 图层。": "The renderer requires at least one visible Hi-C layer; the only Hi-C layer cannot be hidden.",
@@ -404,6 +414,8 @@ _PREFIXES = {
 
 
 def translate_diagnostic(message):
+    if message.startswith("建议配对："):
+        return "Suggested pairings: " + message[5:].removesuffix("。").replace("；", "; ").replace("，", ", ") + "."
     if message.startswith("$."):
         parts = message.split("; ")
         return "; ".join(

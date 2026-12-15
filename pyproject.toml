@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cfizz"
+name = "cfizz-agent"
 version = "0.2.0"
 description = "Chromosome Flow Integration with Zone-Terminal Visualization"
 readme = "README.md"
@@ -28,6 +28,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "cfizz @ git+https://github.com/Cuixiaojian21/cfizz.git@8b2ca00b7fe630bdca2fc81091827a4ec4b5c619",
     "numpy>=1.26,<2",
     "scipy>=1.10,<2",
     "pandas>=2,<3",
@@ -63,6 +64,7 @@ agent = [
 
 [project.scripts]
 cfizz-agent = "cfizz.agent.cli:main"
+cfizz-install-renderer = "cfizz.agent.upstream:install"
 
 [project.urls]
 "Homepage" = "https://github.com/peiheng-jia/cfizz-agent"
@@ -75,12 +77,10 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["cfizz*"]
+include = ["cfizz.agent", "cfizz.agent.*", "cfizz_bridge"]
 exclude = ["examples*", "demo*", "tests*", "scripts*", "docs*", "build*", "dist*", "_*"]
 
 [tool.setuptools.package-data]
-"cfizz" = ["*.md"]
-"cfizz.preprocessing" = ["*.sh", "*.py", "*.md"]
 "cfizz.agent" = [
     "capabilities.json",
     "static/*",

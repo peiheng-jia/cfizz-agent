@@ -32,7 +32,10 @@ class IntentInterpreterTests(unittest.TestCase):
         self.assertEqual(applied.spec["export"]["formats"], ["svg", "pdf"])
         square = dict(self.spec, figure_type="hic_square")
         square_result = self.interpreter.interpret("publication-ready", square)
-        self.assertIn(("layout", "width_cm"), {(op["target_kind"], op["field"]) for op in square_result.patch["operations"]})
+        # Square heatmaps expose layer.plot_size, not an integrated canvas width.
+        fields = {(op["target_kind"], op["field"]) for op in square_result.patch["operations"]}
+        self.assertEqual(fields, {("layout", "font_size"), ("export", "dpi"), ("export", "formats")})
+        self.assertEqual(FigurePatchEngine().apply(square, square_result.patch).spec["export"]["dpi"], 600)
 
     def test_loop_preset_keeps_marker_size_separate_from_triangle_height(self):
         spec = dict(self.spec, figure_type="loop_integrated_multi")
@@ -57,6 +60,16 @@ class IntentInterpreterTests(unittest.TestCase):
         layers = {layer["id"]: layer for panel in applied["panels"] for layer in panel["layers"]}
         self.assertEqual(layers["atac_normal_layer"]["style"]["y_scale_group"], layers["atac_variant_layer"]["style"]["y_scale_group"])
         self.assertNotEqual(layers["atac_normal_layer"]["style"]["y_scale_group"], layers["ctcf_normal_layer"]["style"]["y_scale_group"])
+
+    def test_grouped_axis_uses_assay_and_zero_baseline(self):
+        result = self.interpreter.interpret("根据组学信号分类，同类共享y轴最大值，最小值统一为0", self.spec)
+        applied = FigurePatchEngine().apply(self.spec, result.patch).spec
+        styles = {layer["id"]: layer["style"] for panel in applied["panels"]
+                  for layer in panel["layers"] if layer["kind"] == "bigwig"}
+        self.assertTrue(all(style["min_value"] == 0 for style in styles.values()))
+        self.assertTrue(all(style.get("max_value") is None for style in styles.values()))
+        self.assertEqual(styles["atac_normal_layer"]["y_scale_group"], styles["atac_variant_layer"]["y_scale_group"])
+        self.assertNotEqual(styles["atac_normal_layer"]["y_scale_group"], styles["ctcf_normal_layer"]["y_scale_group"])
 
     def test_scientific_change_requires_confirmation(self):
         result = self.interpreter.interpret("分辨率改成 100k", self.spec)

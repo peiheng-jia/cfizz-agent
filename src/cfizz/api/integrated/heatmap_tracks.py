@@ -6,7 +6,7 @@ This module provides a high-level API for creating publication-quality
 integrated figures combining Hi-C heatmaps with genomic tracks.
 """
 
-from cfizz.viz.render_options import save_rendered_figure, shared_color_scale
+from cfizz.viz.render_options import record_axis_range, save_rendered_figure, shared_color_scale
 
 from typing import List, Optional, Tuple, Dict, Any
 from pathlib import Path
@@ -508,6 +508,7 @@ class HeatmapTracks:
             ax = record['ax']
             new_min, new_max = record['minimum'], record['maximum']
             ax.set_ylim(new_min, new_max)
+            record_axis_range(record['group'], new_min, new_max, formatter)
             ax.set_yticks([new_min, new_max])
             ax.tick_params(
                 axis='y', which='major', length=3, labelsize=font_size,

@@ -42,14 +42,24 @@ def run_worker(request_path: Path, result_path: Path, progress_path: Path) -> in
         inspector = DataInspector(request.get("allowed_roots") or [str(Path.cwd())])
         validator = FigureSpecValidator(inspector)
         adapter = CfizzRenderAdapter(validator, request["output_dir"])
+        adapter.cache_root = request.get("oe_cache_root")
         result = adapter.render(request["spec"], progress_callback=report)
+        args = result.request.kwargs
+        parameters = {key: args[key] for key in (
+            "resolution", "window_size", "boundary_cmap", "boundary_alpha", "boundary_color", "color"
+        ) if key in args} if request["spec"]["figure_type"] == "tad_insulation" else {}
         _write_json(
             result_path,
             {
                 "success": bool(result.success),
+                "renderer": adapter.backend,
+                "resolution": args.get("resolution"),
+                "tad_parameters": parameters,
                 "artifacts": list(result.artifacts),
                 "error": result.error,
                 "warnings": result.warnings,
+                "oe_cache": adapter.cache_events,
+                "axis_ranges": result.axis_ranges,
                 "entrypoint": result.request.entrypoint if result.request else None,
             },
         )

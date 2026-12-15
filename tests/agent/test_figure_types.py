@@ -1,6 +1,7 @@
 import unittest
 
-import cfizz.api
+from importlib import import_module
+from cfizz.agent import upstream
 
 from cfizz.agent.figure_types import DIRECT_FIGURE_TYPE_IDS, FIGURE_TYPE_BY_ID, FIGURE_TYPES, READY_FIGURE_TYPE_IDS
 from cfizz.agent.web import _validate_hic_count
@@ -9,11 +10,12 @@ from cfizz.agent.patching import FigurePatchEngine
 
 
 class FigureTypeCatalogueTests(unittest.TestCase):
-    def test_every_catalogue_item_uses_a_real_public_cfizz_api(self):
+    def test_every_catalogue_item_has_a_callable_renderer(self):
         for item in FIGURE_TYPES:
             with self.subTest(item=item["id"]):
                 self.assertTrue(item["entrypoint"].startswith("cfizz.api."))
-                self.assertTrue(hasattr(cfizz.api, item["entrypoint"].rsplit(".", 1)[-1]))
+                module, name = upstream.callable_name(item["id"]).rsplit(".", 1)
+                self.assertTrue(callable(getattr(import_module(module), name)))
 
     def test_direct_profiles_are_validated_render_profiles(self):
         self.assertEqual(

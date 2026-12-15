@@ -416,7 +416,7 @@ class AdapterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output_dir:
             adapter = CfizzRenderAdapter(validator, output_dir)
             for figure_type, suffix, resolution in (
-                ("tad_insulation", "quick_plot_integrated", 10_000),
+                ("tad_insulation", "plot_hic_insulation", 10_000),
                 ("compartment", "plot_hic_compartment", 100_000),
                 ("loop_heatmap", "plot_hic_loops", 10_000),
             ):
@@ -429,13 +429,11 @@ class AdapterTests(unittest.TestCase):
                 self.assertTrue(request.entrypoint.startswith("cfizz.api."))
                 self.assertTrue(request.entrypoint.endswith(suffix))
                 self.assertEqual(request.kwargs["resolution"], resolution)
+                self.assertTrue(Path(request.kwargs["companion_path"]).exists())
                 if figure_type == "tad_insulation":
-                    self.assertTrue(Path(request.kwargs["hics"][0]["insulation_path"]).exists())
-                    self.assertEqual(request.kwargs["hics"][0]["triangle_ratio"], 1)
-                    self.assertEqual(request.kwargs["hics"][0]["window_size"], 100_000)
-                    self.assertEqual(request.kwargs["hics"][0]["boundary_cmap"], "Blues_r")
-                else:
-                    self.assertTrue(Path(request.kwargs["companion_path"]).exists())
+                    self.assertEqual(request.kwargs["window_size"], 100_000)
+                    self.assertEqual(request.kwargs["boundary_cmap"], "Blues_r")
+                    self.assertEqual(request.kwargs["color"], "#1f77b4")
 
     def test_tad_multi_uses_insulation_bin_width_instead_of_current_heatmap_resolution(self):
         inspector = DataInspector([str(PROJECT_ROOT)])
@@ -604,8 +602,9 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_agent_renderer_entrypoints_are_rejected(self):
-        with self.assertRaisesRegex(RuntimeError, "只允许调用 CFIZZ 正式 API"):
-            CfizzRenderAdapter._load_renderer("cfizz.agent.renderers.render_square_heatmap")
+        from cfizz.agent import upstream
+        with self.assertRaisesRegex(ValueError, "Unsupported CFIZZ figure type"):
+            upstream.select_backend("cfizz.agent.renderers.render_square_heatmap", {})
 
     def test_agent_and_public_wrappers_do_not_draw_with_matplotlib(self):
         """The Agent may orchestrate CFIZZ, but must never become a renderer."""

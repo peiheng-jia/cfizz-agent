@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from copy import deepcopy
+from hashlib import sha256
+import json
 from datetime import datetime, timezone
 import inspect
 import statistics
 import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional
+
+
+def spec_digest(spec):
+    """Bind jobs and exports to the submitted, unmodified session snapshot."""
+    return sha256(json.dumps(spec, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 _DEFAULT_RENDER_SECONDS = 30
@@ -34,6 +43,9 @@ class RenderOutcome:
     artifacts: List[str]
     error: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
+    oe_cache: List[Dict[str, Any]] = field(default_factory=list)
+    axis_ranges: Dict[str, Any] = field(default_factory=dict)
+    resolution: Optional[int] = None
 
 
 @dataclass
@@ -48,7 +60,13 @@ class RenderJob:
     artifacts: List[str] = field(default_factory=list)
     error: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
+    oe_cache: List[Dict[str, Any]] = field(default_factory=list)
+    axis_ranges: Dict[str, Any] = field(default_factory=dict)
     figure_type: str = ""
+    spec_hash: str = ""
+    resolution: int | str | None = None
+    n_files: int = 0
+    n_tracks: int = 0
     stage: str = "queued"
     progress: int = 0
     estimated_total_seconds: Optional[int] = None
@@ -102,12 +120,14 @@ class RenderJobManager:
         self.render_function = render_function
         self.executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="cfizz-render")
         self._jobs: Dict[str, RenderJob] = {}
+        self._layout_jobs: Dict[str, str] = {}
         self._futures: Dict[str, Future] = {}
         self._cancel_events: Dict[str, threading.Event] = {}
         self._duration_history: Dict[str, List[float]] = {}
         self._lock = threading.RLock()
 
-    def submit(self, session_id: str, version_id: str, spec: Dict[str, Any]) -> RenderJob:
+    def submit(self, session_id: str, version_id: str, spec: Dict[str, Any], *, layout_edit: bool = False) -> RenderJob:
+        spec = deepcopy(spec)
         figure_type = str(spec.get("figure_type") or "")
         estimate, estimate_source = self._estimate_duration(figure_type)
         job = RenderJob(
@@ -115,10 +135,20 @@ class RenderJobManager:
             session_id,
             version_id,
             figure_type=figure_type,
+            spec_hash=spec_digest(spec),
+            resolution=(spec.get("analysis") or {}).get("resolution"),
+            n_files=len(spec.get("data_sources") or []),
+            n_tracks=sum(1 for panel in spec.get("panels", []) for layer in panel.get("layers", [])
+                         if layer.get("kind") != "hic" and layer.get("visible", True)),
             estimated_total_seconds=estimate,
             estimate_source=estimate_source,
         )
         with self._lock:
+            if layout_edit:
+                previous = self._jobs.get(self._layout_jobs.get(session_id, ""))
+                if previous and previous.status == "queued":
+                    self.cancel(previous.job_id)
+                self._layout_jobs[session_id] = job.job_id
             self._jobs[job.job_id] = job
             self._cancel_events[job.job_id] = threading.Event()
             self._futures[job.job_id] = self.executor.submit(self._run, job.job_id, spec)
@@ -229,6 +259,9 @@ class RenderJobManager:
                     progress=100,
                     artifacts=list(result.artifacts),
                     warnings=getattr(result, "warnings", []),
+                    oe_cache=getattr(result, "oe_cache", []),
+                    resolution=getattr(result, "resolution", None) or job.resolution,
+                    axis_ranges=getattr(result, "axis_ranges", {}),
                     finished_at=self._now(),
                 )
                 self._record_duration(job_id)

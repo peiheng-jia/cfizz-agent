@@ -184,6 +184,12 @@ class CapabilityRegistry:
             shared = "shared_y__" + "__".join(item["id"] for item in targets)
             groups = {item["id"]: shared for item in targets}
         operations = [self._update("layer", "style.y_scale_group", groups[item["id"]], item["id"]) for item in targets]
+        if mode == "by_assay":
+            for item in targets:
+                if args.get("min_value") is not None:
+                    operations.append(self._update("layer", "style.min_value", args["min_value"], item["id"]))
+                if item.get("style", {}).get("max_value") is not None:
+                    operations.append(self._update("layer", "style.max_value", None, item["id"]))
         if mode == "fixed":
             for item in targets:
                 operations.append(self._update("layer", "style.min_value", args["min_value"], item["id"]))
@@ -216,7 +222,7 @@ class CapabilityRegistry:
     @staticmethod
     def _assay_group(layer: Dict[str, Any]) -> str:
         explicit = str(layer.get("style", {}).get("assay_group") or "").strip()
-        if explicit:
+        if explicit.casefold() not in {"", "signal", "h3k"}:
             return re.sub(r"[^a-z0-9]+", "_", explicit.lower()).strip("_") or "signal"
         label = str(layer.get("label") or layer.get("id") or "signal").lower()
         histone = re.search(r"h[234]k\d+(?:ac|me[123]?)?", label)

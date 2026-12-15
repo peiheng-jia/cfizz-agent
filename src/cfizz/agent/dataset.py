@@ -8,6 +8,7 @@ import re
 from typing import Any, Dict, Iterable, List, Optional
 
 from .figure_types import FIGURE_TYPE_BY_ID, READY_FIGURE_TYPE_IDS
+from .figure_spec import FigureSpecValidator
 from .companions import companion_resolution
 from .inspection import DataInspector, InspectionResult
 from .references import GeneLocation, ReferenceRegistry, normalize_chromosome
@@ -42,6 +43,7 @@ class DatasetFile:
     role_confidence: float = 1.0
     role_evidence: List[str] = field(default_factory=list)
     auto_sample: Optional[str] = None
+    signal_sizes: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -184,6 +186,11 @@ def prepare_workflow_selection(
             raise ValueError(f"“{item['label']}”还需要从 {labels} 中至少选择 {minimum} 个文件。")
 
     pairing = contract.get("pairing") or {}
+    if workflow_bindings and figure_type in {"loop_diff_region", "tad_diff_region"}:
+        roles = ["loops"] if figure_type == "loop_diff_region" else ["insulation", "boundaries"]
+        if any(len(by_role.get(role, [])) != len(by_role.get("hic", [])) for role in roles):
+            raise ValueError("Select one result of each type per Hi-C sample.")
+        pairing = {"anchor_role": "hic", "companion_roles": roles, "requires_confirmation": True}
     if not pairing:
         return scan, []
     anchor_role = str(pairing.get("anchor_role") or "hic")
@@ -553,7 +560,7 @@ def build_integrated_spec(
         signal_layers.append({
             "id": f"{source_id}_layer", "kind": "bigwig", "source_id": source_id,
             "label": item.label, "visible": True, "height_cm": 0.75,
-            "style": {"color": _signal_color(item), "assay_group": item.assay or "signal", "y_scale_group": f"{item.assay or 'signal'}_shared"},
+            "style": {"color": _signal_color(item), "assay_group": item.assay or "signal", "y_scale_group": f"{item.assay}_shared" if item.assay not in {None, "signal"} else None},
         })
 
     panels: list[Dict[str, Any]] = [{"id": "hic_panel", "kind": "hic_heatmap", "label": "Hi-C", "height_cm": "auto", "layers": hic_layers}]
@@ -705,12 +712,18 @@ def build_workflow_spec(
     # that, retain the same small, predictable starter region as the Hi-C
     # canvas and let the user refine it in the conversation.
     location = None
+    sizes = [file.signal_sizes for file in files if file.signal_sizes]
+    chromosomes = scan.chromosomes or ["chr1"]
+    if sizes:
+        chromosomes = [chrom for chrom in sizes[0] if all(chrom in table for table in sizes)]
+        if not chromosomes:
+            raise ValueError("所选 BigWig 文件没有共同染色体。")
     if gene:
         annotation = _select_annotation(
             [file for file in files if file.role == "gene_annotation"],
             gene,
         )
-        location = _resolve_query(gene, references, build, annotation, scan.chromosomes or ["chr1"])
+        location = _resolve_query(gene, references, build, annotation, chromosomes)
         if location is None:
             raise ValueError(f"无法识别“{gene}”。请输入基因名，或范围如 chr1:1-2Mb。")
     if location:
@@ -720,9 +733,18 @@ def build_workflow_spec(
         else:
             chrom, start, end = location.chrom, max(0, location.start - window), location.end + window
     else:
-        chrom = scan.chromosomes[0] if scan.chromosomes else "chr1"
-        start, end = 0, 2_000_000
+        chrom = chromosomes[0]
+        start, end = 0, min([2_000_000] + [table[chrom] for table in sizes])
+    if sizes:
+        chrom = normalize_chromosome(chrom, chromosomes)
+        if not chrom or any(end > table[chrom] for table in sizes):
+            raise ValueError("所选区域超出 BigWig 染色体范围。")
 
+    right_margin = 2.0
+    if figure_type == "tracks_mixed":
+        from cfizz_bridge.labels import track_label_margin_cm
+
+        right_margin = track_label_margin_cm(layer["label"] for layer in layers)
     item_label = str(item.get("label") or figure_type)
     panel_label = item_label
     return {
@@ -756,7 +778,7 @@ def build_workflow_spec(
             "width_cm": 12,
             "gap_cm": 0.15,
             "left_margin_cm": 1.5,
-            "right_margin_cm": 2,
+            "right_margin_cm": right_margin,
             "font_size": 5,
         },
         "export": {
@@ -845,7 +867,7 @@ def build_track_patch(
         new_signal_layers.append({
             "id": layer_id, "kind": "bigwig", "source_id": source_id,
             "label": item.label, "visible": True, "height_cm": 0.75,
-            "style": {"color": _signal_color(item), "assay_group": item.assay or "signal", "y_scale_group": f"{item.assay or 'signal'}_shared"},
+            "style": {"color": _signal_color(item), "assay_group": item.assay or "signal", "y_scale_group": f"{item.assay}_shared" if item.assay not in {None, "signal"} else None},
         })
 
     for item in (item for item in candidates if item.role == "intervals"):
@@ -970,6 +992,7 @@ def _classify_file(path: Path, data_type: str, inspection: InspectionResult) -> 
         str(path.resolve()), name, data_type, role, assay, sample, group, label,
         inspection.usable, list(inspection.warnings), resolutions,
         role, allowed_roles, confidence, evidence, sample,
+        dict(inspection.metadata.get("chromsizes", {})) if role == "signal" else {},
     )
 
 
@@ -1164,8 +1187,9 @@ def _apply_file_override(item: DatasetFile, overrides: Dict[str, Dict[str, str]]
 def _assay(name: str) -> str:
     if "atac" in name:
         return "ATAC"
-    if "h3k27ac" in name or "h3k27" in name or "h3k" in name:
-        return "H3K"
+    histone = re.search(r"(h[234]k[0-9]+)(ac|me[123]?)", name, re.I)
+    if histone:
+        return histone[1].upper() + histone[2].lower()
     if "ctcf" in name:
         return "CTCF"
     if "rna" in name or "rnaseq" in name or ("chr" in name and "mean" in name):
@@ -1222,6 +1246,8 @@ def _sample_and_group(stem: str, assay: Optional[str]) -> tuple[Optional[str], O
             sample,
         )
         sample = re.sub(r"(?i)(?:[._-](?:hic)?[._-]?(?:loops?|loopcalls?))$", "", sample)
+    if assay and re.fullmatch(r"H[234]K[0-9]+(?:ac|me[123]?)", assay):
+        sample = re.sub(r"(?:CUTTag[-_.])?" + re.escape(assay), "", sample, flags=re.I)
     for token in ("ATAC-Seq", "ATAC", "CUTTag-H3K27ac", "CUTTag-CTCF", "H3K27ac", "CTCF", "RNA-Seq", "RNA", "chr17_mean", "_mean"):
         sample = re.sub(re.escape(token), "", sample, flags=re.IGNORECASE)
     sample = re.sub(r"[_\-.]+$", "", sample).strip(" _-." )
@@ -1229,7 +1255,7 @@ def _sample_and_group(stem: str, assay: Optional[str]) -> tuple[Optional[str], O
 
 
 def _label(sample: Optional[str], group: Optional[str], assay: Optional[str], stem: str) -> str:
-    if assay in {"ATAC", "H3K27ac", "CTCF", "RNA"}:
+    if assay in {"ATAC", "CTCF", "RNA"} or (assay and re.fullmatch(r"H[234]K[0-9]+(?:ac|me[123]?)", assay)):
         sample_label = "normal" if group == "normal" else "variant" if group == "variant" else (sample or "sample")
         return f"{sample_label} {assay}"
     if assay == "Hi-C":
@@ -1338,8 +1364,8 @@ def _signal_color(item: DatasetFile) -> str:
 
 
 def _choose_resolution(values: list[int], width: int) -> int:
-    target = max(1, width // 300)
-    return min(values, key=lambda value: (abs(value - target), value))
+    # Aim for about 200 bins to reduce sparse rows in balanced contact maps.
+    return FigureSpecValidator.choose_resolution(width, values)
 
 
 def _hic_chromosomes(scan: DatasetScan, item: DatasetFile) -> list[str]:

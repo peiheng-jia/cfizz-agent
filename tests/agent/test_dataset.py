@@ -26,6 +26,11 @@ class DatasetDiscoveryTests(unittest.TestCase):
         self.inspector = DataInspector([str(PROJECT_ROOT)])
         self.references = ReferenceRegistry(PROJECT_ROOT)
 
+    def test_histone_marks_keep_distinct_assay_names(self):
+        from cfizz.agent.dataset import _assay
+        for mark in ("H3K27ac", "H3K4me3", "H3K27me3"):
+            self.assertEqual(_assay(f"sample_{mark.lower()}.bw"), mark)
+
     def test_loop_filename_sample_identity_strips_hic_resolution_and_role(self):
         self.assertEqual(_sample_and_group("H1_hESC_HiC.10k.loops", "loops")[0], "H1_hESC")
         self.assertEqual(_sample_and_group("HFFc6_HiC.10k.loops", "loops")[0], "HFFc6")
@@ -284,6 +289,18 @@ class DatasetDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "区间轨道必须是 BED"):
             prepare_workflow_selection(scan, "hic_triangle")
 
+    def test_track_only_coordinates_use_selected_signal_headers(self):
+        track = DatasetFile("/data/A.bw", "A.bw", "bigwig", "signal", "ATAC", "A",
+                            None, "A ATAC", True, signal_sizes={"chr17": 80000000})
+        scan = DatasetScan("/data", [track], {}, None, [], [], [], [])
+        spec = build_workflow_spec(scan, "track", "tracks_mixed", self.references,
+                                   gene="chr17:71621019-72626416")
+        self.assertEqual(spec["viewport"]["chrom"], "chr17")
+        self.assertEqual(spec["viewport"]["start"], 71621019)
+        with self.assertRaises(ValueError):
+            build_workflow_spec(scan, "track", "tracks_mixed", self.references,
+                                gene="chr17:71621019-90000000")
+
     def test_result_only_tad_workflow_does_not_invent_a_hic_requirement(self):
         """The boundary-difference contract is executable with two TSVs alone.
 
@@ -382,3 +399,12 @@ class DatasetDiscoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_auto_resolution_for_one_megabase_balanced_map():
+    from cfizz.agent.dataset import _choose_resolution
+
+    width = 72_626_416 - 71_621_019
+    assert _choose_resolution([1000, 2000, 5000, 10000], width) == 5000
+    assert _choose_resolution([2000], width) == 2000
+    assert _choose_resolution([5000, 10000, 25000], 2_000_000) == 10000

@@ -98,6 +98,9 @@ class PlannerTests(unittest.TestCase):
             if item["entrypoint"] == "cfizz.api.plot_track_files"
         )
         self.assertTrue(track_api["runtime_verified"])
+        self.assertEqual(track_api["runtime_callable"], "cfizz.api.integrated.tracks.simple.quick_plot")
+        for function in function_catalog():
+            self.assertTrue(function["runtime_verified"], function["runtime_callable"])
         self.assertIn(
             "tracks",
             {parameter["name"] for parameter in track_api["runtime_parameters"]},

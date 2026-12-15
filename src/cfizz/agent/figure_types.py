@@ -3,15 +3,14 @@
 The catalogue is deliberately broader than the left-hand selector.  A
 ``direct`` item can be applied to the current single-sample figure.  A
 ``conversation`` item needs the planner to bind several files/samples or run
-an analysis workflow first.  Both modes must ultimately call the listed
-CFIZZ entrypoint; the Agent is not allowed to substitute its own plot.
+an analysis workflow first.  The entrypoint is a stable request
+identifier for existing sessions. runtime_callable names the pinned function
+that accepts the translated arguments.
 """
 
 from __future__ import annotations
 
-import importlib
-import inspect
-from functools import lru_cache
+from . import upstream
 from typing import Any, Dict, List
 
 
@@ -38,6 +37,7 @@ def _item(
         "category": category,
         "label": label,
         "entrypoint": entrypoint,
+        "runtime_callable": upstream.callable_name(figure_id),
         "selection_mode": mode,
         "available_from": list(available_from),
         "requires": list(requires),
@@ -78,9 +78,9 @@ FIGURE_TYPES: List[Dict[str, Any]] = [
     _item("tracks_integrated", "tracks", "Hi-C 多组学整合图", "cfizz.api.quick_plot_integrated", mode="conversation", requires=("Hi-C", "BigWig/GTF/BED 中至少一种"), hic_count=(1, None), description="CFIZZ 官方整合接口：Hi-C、BigWig/GTF/BED 轨道，以及可选的 Loop BEDPE 与 insulation/TAD 边界可在同一张图绘制。", track_mode="integrated"),
     _item("tracks_mixed", "tracks", "轨道组合图（无 Hi-C）", "cfizz.api.plot_track_files", mode="conversation", requires=("BigWig/GTF/BED",), description="不同类型轨道的独立组合图，不需要 Hi-C。", track_mode="standalone"),
 
-    _item("compartment_diff_region", "differential", "Altered compartment regions", "cfizz.api.generate_multi_compartment_from_mcool", mode="conversation", requires=("差异结果", "多样本 E1 TSV"), description="A_to_B/B_to_A 区域的多样本比较。"),
+    _item("compartment_diff_region", "differential", "Altered compartment regions", "cfizz.api.generate_multi_compartment_from_mcool", mode="conversation", requires=("多样本 Hi-C", "每个样本对应的 E1 TSV"), description="自动模式下选择两组同向 E1，根据符号变化筛选 A_to_B/B_to_A 区块并逐个出图。"),
     _item("tad_diff_region", "differential", "Altered TAD regions", "cfizz.api.quick_plot_integrated", mode="conversation", requires=("差异边界结果或每个样本的 Boundaries TSV", "多样本 Hi-C/Insulation"), hic_count=(2, None), description="Unique/shift 边界区域的多样本比较；可用一个全局差异边界表，或每个 Hi-C 样本各选一份普通 boundaries 表，范围按差异事件自动定位；可沿用 CFIZZ 整合接口放置轨道。", track_mode="integrated"),
-    _item("loop_diff_region", "differential", "Altered loop regions", "cfizz.api.plot_multi_heatmap_with_loops", mode="conversation", requires=("差异 Loop", "多样本 Hi-C"), description="gain/lost loop 的区域对比。", hic_count=(2, None)),
+    _item("loop_diff_region", "differential", "Altered loop regions", "cfizz.api.plot_multi_heatmap_with_loops", mode="conversation", requires=("两组 Loop BEDPE", "多样本 Hi-C"), description="自动模式按双锚点坐标比对两份 Loop 表，选择 gain/lost 事件逐一绘图。手动指定区间可查看普通对比图。", hic_count=(2, None)),
 ]
 
 
@@ -223,8 +223,8 @@ _ENGLISH_FIGURE_DESCRIPTIONS = {
     "tracks_integrated": "Combine Hi-C with BigWig, gene, interval, and optional loop or TAD tracks.",
     "tracks_mixed": "Combine signal and annotation tracks without a Hi-C panel.",
     "compartment_diff_region": "Compare samples in regions with altered A/B compartment assignments.",
-    "tad_diff_region": "Compare samples near altered, unique, or shifted TAD boundaries.",
-    "loop_diff_region": "Compare samples in regions with gained or lost loops.",
+    "tad_diff_region": "Pair boundaries from the same insulation window to select gained, lost or shifted boundaries.",
+    "loop_diff_region": "Pair two Loop tables to select exact cis anchor gains or losses. A manual region shows a standard comparison.",
 }
 
 
@@ -288,39 +288,12 @@ def function_catalog() -> List[Dict[str, Any]]:
         if item.get("function_inputs"):
             function["nested_inputs"] = item["function_inputs"]
     catalog = list(functions.values())
+    signatures = upstream.runtime_signatures()
     for function in catalog:
-        runtime = _runtime_signature(function["entrypoint"])
-        function.update(runtime)
+        name = upstream.callable_name(function["figure_types"][0])
+        function["runtime_callable"] = name
+        function.update(signatures.get(name, {"runtime_verified": False, "runtime_parameters": []}))
     return catalog
-
-
-@lru_cache(maxsize=None)
-def _runtime_signature(entrypoint: str) -> Dict[str, Any]:
-    """Inspect the registered CFIZZ callable so the model sees the installed API."""
-    module_name, separator, attribute = entrypoint.rpartition(".")
-    if not separator:
-        return {"runtime_verified": False, "runtime_parameters": []}
-    try:
-        function = getattr(importlib.import_module(module_name), attribute)
-        signature = inspect.signature(function)
-    except (ImportError, AttributeError, TypeError, ValueError):
-        return {"runtime_verified": False, "runtime_parameters": []}
-    parameters = []
-    for parameter in signature.parameters.values():
-        if parameter.kind in {inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD}:
-            parameters.append({
-                "name": parameter.name,
-                "kind": "variadic_positional" if parameter.kind == inspect.Parameter.VAR_POSITIONAL else "variadic_keyword",
-            })
-            continue
-        parameters.append({
-            "name": parameter.name,
-            "required": parameter.default is inspect.Parameter.empty,
-        })
-    return {
-        "runtime_verified": True,
-        "runtime_parameters": parameters,
-    }
 
 
 def figure_track_mode(figure_type: str | None) -> str:

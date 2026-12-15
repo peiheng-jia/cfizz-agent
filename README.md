@@ -101,7 +101,7 @@ cfizz-agent --data-root /path/to/your/experiment
 
 #### 方式二：Python 虚拟环境
 
-PyPI 目前只提供 `cooltools` 源码包，因此纯 pip 安装前需要系统 C 编译器。Ubuntu/WSL2 先运行 `sudo apt-get install build-essential`；macOS 先运行 `xcode-select --install`。
+PyPI 目前只提供 `cooltools` 源码包，因此纯 pip 安装前需要系统 C 编译器。Ubuntu/WSL2 先运行 `sudo apt-get install build-essential git`；macOS 先运行 `xcode-select --install`。
 
 ```bash
 git clone --depth 1 https://github.com/peiheng-jia/cfizz-agent.git
@@ -115,6 +115,31 @@ python -m pip install ".[agent]"
 cfizz-agent --check
 cfizz-agent --data-root /path/to/your/experiment
 ```
+
+#### 固定版本的绘图库
+
+安装 `cfizz-agent` 时，pip 会通过 Git 安装 CFIZZ 提交 `8b2ca00b7fe630bdca2fc81091827a4ec4b5c619`。首次安装需要 Git 和网络。旧版 Agent 曾使用 `cfizz` 作为包名，升级时建议使用新环境，避免旧文件干扰版本校验。安装后执行 `cfizz-agent --check`，绘图时无需联网。
+
+17 种图型都在独立进程中使用通过源码校验的 CFIZZ。Agent 安装包只提供 `cfizz.agent` 和 `cfizz_bridge`。缺少指定版本或校验失败时会提示修复，任务不会自动切换到旧版绘图库。
+
+直接从源码运行时，可将 `CFIZZ_CANONICAL_ROOT` 指向包含 `src/cfizz` 的指定版本检出目录，或执行 `PYTHONPATH=src python -m cfizz.agent.upstream --from-checkout /path/to/cfizz` 将该版本安装到当前环境的 `share/cfizz-agent` 目录。已有 Agent 环境也可用 `cfizz-install-renderer` 只拉取绘图源码。
+
+导出的 `render_manifest.json` 中，`renderer.commit` 和 `renderer.callable` 记录实际版本和入口。`entrypoint` 保留旧会话使用的请求名称。
+
+| `renderer.name` | 绘图方式 |
+|---|---|
+| `canonical` | 16 种图型使用上游绘图接口。自定义字号、独立色标、基因标签避让、分组纵轴和 Compartment 配色由 Agent 在同一进程内适配。 |
+| `hybrid` | Hi-C 联合绝缘曲线图使用同一版本的上游读数、热图和边界函数。Agent 组合面板并绘制绝缘曲线，清单中列出具体的上游函数。 |
+
+#### Loop 图对角线与导出画布
+
+单样本、多样本和差异区域的方形 Loop 热图默认保留读入矩阵的对角线信号。在“版式与比较”勾选“遮罩主对角线及两侧各 2 个 bin”并应用，即可复现旧版遮罩。该设置只影响本次绘图使用的矩阵副本。FigureSpec 使用 `analysis.mask_diagonal`，导出清单记录 `renderer.mask_diagonal`。已经导出的历史图片需重新绘制才能看到变化。
+
+整合图和独立轨道图默认按内容补足上下留白，左右文字超出边界时也会扩展画布。若要复现上游画布尺寸，在“版式与比较”勾选“保留原始画布尺寸”并应用，或设置 `export.preserve_canvas`。保留原始尺寸时文字可能贴边或被裁切，超出边界会显示提示。两种模式均可选择 PNG、SVG、PDF。
+
+#### 调整 TAD 窗口和配色
+
+打开“版式与比较”，从所选文件的共同窗口中选择一档，设置边界色图与不透明度。单样本联合绝缘曲线图还支持修改曲线和边界标记颜色。点击“应用版式”后确认窗口变更，一次重绘所有修改。可在聊天中询问“当前 TAD 窗口和边界颜色是什么？”。
 
 #### Docker
 
@@ -1244,7 +1269,7 @@ PYTHONPATH=src python examples/agent/edit_session.py \
 
 ```bash
 # 在已安装 cfizz 科学依赖的环境中安装 Web 组件
-pip install -e ".[agent]"
+python -m pip install ".[agent]"
 
 # 默认只允许读取项目目录；可重复传入 --data-root 授权其他数据目录
 python examples/agent/run_web.py --data-root /path/to/your/data
