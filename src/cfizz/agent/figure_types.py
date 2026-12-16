@@ -55,9 +55,7 @@ def _item(
     return item
 
 
-# Every user-facing figure documented by CFIZZ is represented here.  Several
-# rows intentionally share an entrypoint: they are distinct scientific
-# workflows/configurations of the same official CFIZZ renderer.
+# Multiple catalogue items can use the same public CFIZZ renderer.
 FIGURE_TYPES: List[Dict[str, Any]] = [
     _item("hic_triangle", "basic_hic", "三角 Hi-C 热图", "cfizz.api.quick_plot_integrated", mode="direct", available_from=("cool", "mcool"), description="使用一个明确选定的 Hi-C 样本绘制局部染色质互作三角热图；可在同一张图下方放置 CFIZZ 轨道。", track_mode="integrated"),
     _item("hic_square", "basic_hic", "方形 Hi-C 热图", "cfizz.api.plot_hic_square", mode="direct", available_from=("cool", "mcool"), description="标准方形接触矩阵。"),
@@ -67,8 +65,8 @@ FIGURE_TYPES: List[Dict[str, Any]] = [
     _item("compartment_multi", "compartment", "多样本 Compartment 对比", "cfizz.api.generate_multi_compartment_from_mcool", mode="conversation", requires=("多个 cool/mcool", "每个样本的 E1 TSV"), hic_count=(2, None), description="由 mcool 自动计算 O/E，按样本配对 E1。"),
     _item("compartment", "compartment", "A/B Compartment 区域图", "cfizz.api.plot_hic_compartment", mode="direct", available_from=("cool", "mcool"), requires=("E1 TSV",), description="区域 O/E 热图与 E1 轨道。"),
 
-    _item("tad_insulation", "tad", "Hi-C + insulation 联合图", "cfizz.api.plot_hic_insulation", mode="direct", available_from=("cool", "mcool"), requires=("Insulation TSV",), description="CFIZZ 上方面板显示三角 Hi-C 与 TAD 边界，下方面板显示同一区间的 insulation score 曲线及边界标记。"),
-    _item("tad_multi", "tad", "多样本 TAD 边界对比", "cfizz.api.quick_plot_integrated", mode="conversation", requires=("多个 cool/mcool", "每个样本的 Insulation TSV"), hic_count=(2, None), description="每个样本绑定各自 insulation 结果，以整合视图显示上下对齐的三角 Hi-C 和 TAD 边界。"),
+    _item("tad_insulation", "tad", "Hi-C + insulation 联合图", upstream.callable_name("tad_insulation"), mode="direct", available_from=("cool", "mcool"), requires=("Insulation TSV",), description="在三角 Hi-C 热图上叠加所选 insulation 窗口的 TAD 边界，可添加基因、信号和区间轨道。", track_mode="integrated"),
+    _item("tad_multi", "tad", "多样本 TAD 边界对比", upstream.callable_name("tad_multi"), mode="conversation", requires=("多个 cool/mcool", "每个样本的 Insulation TSV"), hic_count=(2, None), description="各样本使用对应的 insulation 结果，在对齐的三角 Hi-C 热图上比较 TAD 边界，可添加基因、信号和区间轨道。", track_mode="integrated"),
 
     _item("loop_heatmap", "loop", "Loop 标注热图", "cfizz.api.plot_hic_loops", mode="direct", available_from=("cool", "mcool"), requires=("Loop BEDPE/TSV",), description="在 Hi-C 热图中标注 loop。"),
     _item("loop_integrated", "loop", "整合布局 Loop 标注热图", "cfizz.api.quick_plot_integrated", mode="direct", available_from=("cool", "mcool"), requires=("Loop BEDPE/TSV",), description="Hi-C 与 Loop 标注，无其他轨道。"),
@@ -77,10 +75,6 @@ FIGURE_TYPES: List[Dict[str, Any]] = [
 
     _item("tracks_integrated", "tracks", "Hi-C 多组学整合图", "cfizz.api.quick_plot_integrated", mode="conversation", requires=("Hi-C", "BigWig/GTF/BED 中至少一种"), hic_count=(1, None), description="CFIZZ 官方整合接口：Hi-C、BigWig/GTF/BED 轨道，以及可选的 Loop BEDPE 与 insulation/TAD 边界可在同一张图绘制。", track_mode="integrated"),
     _item("tracks_mixed", "tracks", "轨道组合图（无 Hi-C）", "cfizz.api.plot_track_files", mode="conversation", requires=("BigWig/GTF/BED",), description="不同类型轨道的独立组合图，不需要 Hi-C。", track_mode="standalone"),
-
-    _item("compartment_diff_region", "differential", "Altered compartment regions", "cfizz.api.generate_multi_compartment_from_mcool", mode="conversation", requires=("多样本 Hi-C", "每个样本对应的 E1 TSV"), description="自动模式下选择两组同向 E1，根据符号变化筛选 A_to_B/B_to_A 区块并逐个出图。"),
-    _item("tad_diff_region", "differential", "Altered TAD regions", "cfizz.api.quick_plot_integrated", mode="conversation", requires=("差异边界结果或每个样本的 Boundaries TSV", "多样本 Hi-C/Insulation"), hic_count=(2, None), description="Unique/shift 边界区域的多样本比较；可用一个全局差异边界表，或每个 Hi-C 样本各选一份普通 boundaries 表，范围按差异事件自动定位；可沿用 CFIZZ 整合接口放置轨道。", track_mode="integrated"),
-    _item("loop_diff_region", "differential", "Altered loop regions", "cfizz.api.plot_multi_heatmap_with_loops", mode="conversation", requires=("两组 Loop BEDPE", "多样本 Hi-C"), description="自动模式按双锚点坐标比对两份 Loop 表，选择 gain/lost 事件逐一绘图。手动指定区间可查看普通对比图。", hic_count=(2, None)),
 ]
 
 
@@ -107,6 +101,7 @@ _HIC_ONE = _role(1, 1, label="Hi-C")
 _HIC_TWO = _role(2, 2, label="Hi-C")
 _HIC_MULTI = _role(2, None, label="Hi-C")
 _OPTIONAL = _role(0, None, label="可选轨道")
+_OPTIONAL_TRACKS = {"signal": _OPTIONAL, "gene_annotation": _OPTIONAL, "intervals": _OPTIONAL}
 _OPTIONAL_LOOPS = _role(0, None, label="Loop BEDPE")
 _OPTIONAL_INSULATION = _role(0, None, label="Insulation TSV")
 _PAIR_INSULATION = {
@@ -126,9 +121,9 @@ INPUT_CONTRACTS: Dict[str, Dict[str, Any]] = {
     "compartment_multi": _contract({"hic": _HIC_MULTI, "compartment": _role(1, 1, label="E1", per_anchor=True)}, pairing={"anchor_role": "hic", "companion_roles": ["compartment"], "requires_confirmation": True}),
     "compartment": _contract({"hic": _HIC_ONE, "compartment": _role(1, 1, label="E1"),
                                "oe": _role(0, 1, label="预计算 O/E 矩阵")}),
-    "tad_insulation": _contract({"hic": _HIC_ONE, "insulation": _role(1, 1, label="Insulation")} , pairing=_PAIR_INSULATION),
+    "tad_insulation": _contract({"hic": _HIC_ONE, "insulation": _role(1, 1, label="Insulation"), **_OPTIONAL_TRACKS}, pairing=_PAIR_INSULATION),
     "tad_multi": _contract(
-        {"hic": _HIC_MULTI, "insulation": _role(1, 1, label="Insulation", per_anchor=True)},
+        {"hic": _HIC_MULTI, "insulation": _role(1, 1, label="Insulation", per_anchor=True), **_OPTIONAL_TRACKS},
         pairing=_PAIR_INSULATION,
     ),
     "loop_heatmap": _contract({"hic": _HIC_ONE, "loops": _role(1, 1, label="Loop")}),
@@ -146,9 +141,6 @@ INPUT_CONTRACTS: Dict[str, Dict[str, Any]] = {
         {"signal": _OPTIONAL, "gene_annotation": _OPTIONAL, "intervals": _OPTIONAL},
         any_of=({"roles": ["signal", "gene_annotation", "intervals"], "min": 1},),
     ),
-    "compartment_diff_region": _contract({"hic": _HIC_MULTI, "compartment": _role(1, 1, label="E1", per_anchor=True)}, pairing={"anchor_role": "hic", "companion_roles": ["compartment"], "requires_confirmation": True}),
-    "tad_diff_region": _contract({"hic": _HIC_MULTI, "insulation": _role(2, None, label="Insulation"), "boundaries": _role(1, None, label="差异边界或每样本 Boundaries")}),
-    "loop_diff_region": _contract({"hic": _HIC_MULTI, "loops": _role(1, None, label="差异 Loop")}),
 }
 
 if set(INPUT_CONTRACTS) != {item["id"] for item in FIGURE_TYPES}:  # pragma: no cover - import-time invariant
@@ -157,7 +149,7 @@ if set(INPUT_CONTRACTS) != {item["id"] for item in FIGURE_TYPES}:  # pragma: no 
     raise RuntimeError(f"CFIZZ input contracts mismatch; missing={sorted(missing)}, extra={sorted(extra)}")
 for _figure_item in FIGURE_TYPES:
     _figure_item["input_contract"] = INPUT_CONTRACTS[_figure_item["id"]]
-    if _figure_item["entrypoint"] == "cfizz.api.quick_plot_integrated":
+    if _figure_item["id"] in upstream.INTEGRATED_TYPES:
         _figure_item["function_inputs"] = {
             "hics": ["cool", "mcool"],
             "tracks": ["bigwig", "gtf", "gff", "bed"],
@@ -166,15 +158,17 @@ for _figure_item in FIGURE_TYPES:
                 "insulation_path": {"role": "insulation", "format": "TSV", "columns": ["chrom", "start", "end", "log2_insulation_score_<window>", "is_boundary_<window>"]},
             },
         }
-    elif _figure_item["id"] == "tad_insulation":
-        _figure_item["function_inputs"] = {
-            "source_path": ["cool", "mcool"],
-            "companion_path": ["insulation_tsv"],
-            "aligned_panels": ["hic_triangle_with_boundaries", "insulation_score_track"],
-        }
     hic_rule = INPUT_CONTRACTS[_figure_item["id"]]["roles"].get("hic")
     if hic_rule:
         _figure_item["input_cardinality"] = {"hic": {"min": hic_rule["min"], "max": hic_rule["max"]}}
+
+
+# Retained only to identify historical sessions and explain retired requests.
+ARCHIVED_REGION_TYPES = {
+    "compartment_diff_region": "compartment_multi",
+    "tad_diff_region": "tad_multi",
+    "loop_diff_region": "loop_multi",
+}
 
 
 FIGURE_TYPE_BY_ID = {item["id"]: item for item in FIGURE_TYPES}
@@ -203,8 +197,6 @@ _ENGLISH_FIGURE_LABELS = {
     "loop_heatmap": "Loop-annotated heatmap", "loop_integrated": "Integrated loop-annotated heatmap",
     "loop_multi": "Multi-sample loop comparison", "loop_integrated_multi": "Multi-sample integrated loop comparison",
     "tracks_integrated": "Integrated Hi-C multi-omics view", "tracks_mixed": "Track-only view",
-    "compartment_diff_region": "Altered compartment regions", "tad_diff_region": "Altered TAD regions",
-    "loop_diff_region": "Altered loop regions",
 }
 
 _ENGLISH_FIGURE_DESCRIPTIONS = {
@@ -214,7 +206,7 @@ _ENGLISH_FIGURE_DESCRIPTIONS = {
     "hic_triangle_multi": "Compare two selected Hi-C samples as mirrored triangular heatmaps, with optional tracks.",
     "compartment": "Regional observed/expected contact heatmap with an E1 compartment track.",
     "compartment_multi": "Compare compartments across samples using each sample's E1 file and computed observed/expected matrix.",
-    "tad_insulation": "Triangular Hi-C and TAD boundaries above a matching insulation score track.",
+    "tad_insulation": "Overlay TAD boundaries from the selected insulation window on a triangular Hi-C heatmap with optional tracks.",
     "tad_multi": "Compare sample-specific insulation and TAD boundaries on aligned triangular Hi-C panels.",
     "loop_heatmap": "Mark loops on a Hi-C contact heatmap.",
     "loop_integrated": "Triangular Hi-C with loop annotations and no additional tracks.",
@@ -222,9 +214,6 @@ _ENGLISH_FIGURE_DESCRIPTIONS = {
     "loop_integrated_multi": "Compare sample-specific loops on integrated triangular Hi-C panels without additional tracks.",
     "tracks_integrated": "Combine Hi-C with BigWig, gene, interval, and optional loop or TAD tracks.",
     "tracks_mixed": "Combine signal and annotation tracks without a Hi-C panel.",
-    "compartment_diff_region": "Compare samples in regions with altered A/B compartment assignments.",
-    "tad_diff_region": "Pair boundaries from the same insulation window to select gained, lost or shifted boundaries.",
-    "loop_diff_region": "Pair two Loop tables to select exact cis anchor gains or losses. A manual region shows a standard comparison.",
 }
 
 

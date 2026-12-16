@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CFIZZ Agent</title>
     <link rel="icon" type="image/png" href="/assets/cfizz-brand-mark.png?v=1">
-    <link rel="stylesheet" href="/assets/app.css?v=62">
+    <link rel="stylesheet" href="/assets/app.css?v=63">
 </head>
 <body>
   <main class="workspace">
@@ -218,6 +218,15 @@
         <small id="contextSelectionDetail" data-i18n="contextEmptyDetail">导入数据后，Agent 会同步理解这里的文件与可用图形。</small>
       </section>
       <div class="context-pane-body">
+        <section id="pairingPanel" class="context-pairing" aria-live="polite" hidden>
+          <strong id="pairingTitle"></strong>
+          <ul id="pairingList"></ul>
+          <small id="pairingHint"></small>
+          <div>
+            <button id="confirmPairing" type="button" class="primary"></button>
+            <button id="editPairing" type="button"></button>
+          </div>
+        </section>
         <details class="context-section context-files" open>
           <summary>
             <span><strong data-i18n="contextAnalysisFiles">分析文件</strong><small data-i18n="contextAnalysisHint">参与当前绘图规划</small></span>
@@ -354,22 +363,6 @@
         <button type="submit" class="primary" id="applyOverlays" disabled></button>
       </form>
     </dialog>
-    <dialog id="regionPicker" class="settings-dialog" aria-labelledby="regionTitle">
-      <header class="dialog-header"><h2 id="regionTitle"></h2><button type="button" data-dialog-close="regionPicker" data-i18n="close">关闭</button></header>
-      <section class="region-fields">
-        <select id="regionControl" aria-label="Control"></select>
-        <p id="regionNote" role="status"></p>
-        <input type="search" id="regionFilter">
-        <div class="region-page"><button type="button" id="regionPrev"></button><small id="regionCount"></small><button type="button" id="regionNext"></button></div>
-        <fieldset id="regionBatch" class="region-page">
-          <label><span id="regionLimitLabel"></span> <input id="regionLimit" type="number" min="1" step="1" value="5"></label>
-          <button id="regionByType" type="button"></button>
-          <button id="regionClear" type="button"></button>
-        </fieldset>
-        <fieldset id="regionList"></fieldset>
-        <button class="primary" id="regionRun" type="button" disabled></button>
-      </section>
-    </dialog>
-    <script src="/assets/app.js?v=106"></script>
+    <script src="/assets/app.js?v=107"></script>
 </body>
 </html>

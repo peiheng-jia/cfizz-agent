@@ -39,11 +39,12 @@ class FigureSession:
         initial_spec: Mapping[str, Any],
         validator: Optional[FigureSpecValidator] = None,
         patch_engine: Optional[FigurePatchEngine] = None,
+        *, _loading_history: bool = False,
     ):
         self.session_id = self._validate_id(session_id)
         self.validator = validator or FigureSpecValidator()
         self.patch_engine = patch_engine or FigurePatchEngine(self.validator)
-        validation = self.validator.validate(initial_spec, inspect_files=False)
+        validation = self.validator.validate(initial_spec, inspect_files=False, allow_archived=_loading_history)
         if not validation.valid:
             messages = "; ".join(issue.message for issue in validation.errors)
             raise ValueError(f"初始 FigureSpec 无效：{messages}")
@@ -178,10 +179,11 @@ class FigureSession:
             revisions_data[0]["spec"],
             validator=validator,
             patch_engine=patch_engine,
+            _loading_history=True,
         )
         revisions = []
         for item in revisions_data:
-            validation = instance.validator.validate(item.get("spec", {}), inspect_files=False)
+            validation = instance.validator.validate(item.get("spec", {}), inspect_files=False, allow_archived=True)
             if not validation.valid:
                 raise ValueError(f"会话版本 {item.get('version_id')!r} 中的 FigureSpec 无效。")
             revision_data = deepcopy(item)

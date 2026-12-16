@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cfizz-agent"
-version = "0.3.0"
+version = "0.3.1"
 description = "Chromosome Flow Integration with Zone-Terminal Visualization"
 readme = "README.md"
 license = "MIT"

@@ -433,7 +433,7 @@ class AdapterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output_dir:
             adapter = CfizzRenderAdapter(validator, output_dir)
             for figure_type, suffix, resolution in (
-                ("tad_insulation", "plot_hic_insulation", 10_000),
+                ("tad_insulation", "quick_plot_integrated", 10_000),
                 ("compartment", "plot_hic_compartment", 100_000),
                 ("loop_heatmap", "plot_hic_loops", 10_000),
             ):
@@ -446,11 +446,13 @@ class AdapterTests(unittest.TestCase):
                 self.assertTrue(request.entrypoint.startswith("cfizz.api."))
                 self.assertTrue(request.entrypoint.endswith(suffix))
                 self.assertEqual(request.kwargs["resolution"], resolution)
-                self.assertTrue(Path(request.kwargs["companion_path"]).exists())
                 if figure_type == "tad_insulation":
-                    self.assertEqual(request.kwargs["window_size"], 100_000)
-                    self.assertEqual(request.kwargs["boundary_cmap"], "Blues_r")
-                    self.assertEqual(request.kwargs["color"], "#1f77b4")
+                    hic, = request.kwargs["hics"]
+                    self.assertTrue(Path(hic["insulation_path"]).exists())
+                    self.assertEqual(hic["window_size"], 100_000)
+                    self.assertEqual(hic["boundary_cmap"], "Blues")
+                else:
+                    self.assertTrue(Path(request.kwargs["companion_path"]).exists())
 
     def test_tad_multi_uses_insulation_bin_width_instead_of_current_heatmap_resolution(self):
         inspector = DataInspector([str(PROJECT_ROOT)])
@@ -487,7 +489,7 @@ class AdapterTests(unittest.TestCase):
         spec["workflow_source_ids"] = [source["id"] for source in spec["data_sources"]]
         with tempfile.TemporaryDirectory() as output_dir:
             request = CfizzRenderAdapter(validator, output_dir).build_request(spec)
-        self.assertEqual(request.entrypoint, "cfizz.api.quick_plot_integrated")
+        self.assertEqual(request.entrypoint, "cfizz.api.integrated.quick_plot.quick_plot_integrated")
         self.assertEqual(request.kwargs["resolution"], 10_000)
         self.assertEqual(
             [Path(hic["insulation_path"]).resolve() for hic in request.kwargs["hics"]],
@@ -497,7 +499,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([hic["window_size"] for hic in request.kwargs["hics"]], [100_000, 100_000])
         self.assertEqual([hic["triangle_ratio"] for hic in request.kwargs["hics"]], [0.5, 0.5])
         self.assertEqual([hic["flip_vertical"] for hic in request.kwargs["hics"]], [False, True])
-        self.assertEqual(request.kwargs["tracks"], [])
+        self.assertFalse(request.kwargs["tracks"])
         self.assertEqual(request.kwargs["n_tracks"], 0)
         self.assertEqual(request.kwargs["region"].chrom, "chr17")
         self.assertNotIn("plot_size", request.kwargs)
@@ -521,82 +523,19 @@ class AdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "尚未接入"):
                 CfizzRenderAdapter(validator, output_dir).build_request(spec, inspect_files=False)
 
-    def test_tad_diff_region_accepts_one_ordinary_boundary_grid_per_hic(self):
-        """The differential workflow may use paired ordinary boundary grids.
+    def test_archived_regions_are_readable_but_cannot_be_rendered(self):
+        from cfizz.agent.session import FigureSession
+        from cfizz.agent.figure_types import ARCHIVED_REGION_TYPES
 
-        The optional global differential TSV is not present in every
-        experiment directory.  In that case the viewport selector compares
-        the two selected boundary grids, while the official integrated CFIZZ
-        renderer still receives the paired insulation files for the actual
-        figure.
-        """
-        inspector = DataInspector([str(PROJECT_ROOT)])
-        validator = FigureSpecValidator(inspector)
-        paths = [
-            "demo/cases/2121401/1_2_pairs_result/51_5/51_5_1000.mcool",
-            "demo/cases/2121401/1_2_pairs_result/51_6/51_6_1000.mcool",
-        ]
-        if any(not (PROJECT_ROOT / path).exists() for path in paths):
-            self.skipTest("local case 2121401 is not installed")
-
-        spec = json.loads(json.dumps(self.spec))
-        spec["figure_type"] = "tad_diff_region"
-        spec["analysis"]["resolution"] = 5_000
-        hic_sources = [
-            source for source in spec["data_sources"]
-            if source["type"] in {"cool", "mcool"}
-        ]
-        hic_layers = [
-            layer for panel in spec["panels"] for layer in panel["layers"]
-            if layer["kind"] == "hic"
-        ]
-        for source, layer, path in zip(hic_sources, hic_layers, paths):
-            source["path"] = path
-            source["sample"] = Path(path).parent.name
-            layer["source_id"] = source["id"]
-        spec["data_sources"] = hic_sources
-
-        auxiliary = []
-        for index, (sample, resolution) in enumerate((("51_5", "51_5"), ("51_6", "51_6")), 1):
-            insulation_path = PROJECT_ROOT / (
-                "demo/cases/2121401/1_3_hicviz_output/1_computation/tad"
-                f"/{sample}/1_0.{resolution}_1000.10000.insulation.tsv"
-            )
-            boundary_path = PROJECT_ROOT / (
-                "demo/cases/2121401/1_3_hicviz_output/1_computation/tad"
-                f"/{sample}/2_0.{resolution}_1000.10000.10b.boundaries.tsv"
-            )
-            if not insulation_path.exists() or not boundary_path.exists():
-                self.skipTest("local TAD companion files are not installed")
-            auxiliary.extend([
-                {
-                    "id": f"insulation_{index}", "type": "insulation_tsv",
-                    "path": str(insulation_path), "sample": sample,
-                    "label": insulation_path.name,
-                },
-                {
-                    "id": f"boundaries_{index}", "type": "tad_tsv",
-                    "path": str(boundary_path), "sample": sample,
-                    "label": boundary_path.name,
-                },
-            ])
-        spec["data_sources"].extend(auxiliary)
-        spec["panels"] = [{"id": "hic_panel", "kind": "hic_heatmap", "layers": hic_layers}]
-        spec["workflow_source_ids"] = [source["id"] for source in spec["data_sources"]]
-
-        with tempfile.TemporaryDirectory() as output_dir:
-            request = CfizzRenderAdapter(validator, output_dir).build_request(spec)
-
-        self.assertEqual(request.entrypoint, "cfizz.api.quick_plot_integrated")
-        self.assertEqual(request.kwargs["resolution"], 10_000)
-        self.assertEqual(len(request.kwargs["hics"]), 2)
-        self.assertEqual(
-            [Path(item["insulation_path"]).name for item in request.kwargs["hics"]],
-            [
-                "1_0.51_5_1000.10000.insulation.tsv",
-                "1_0.51_6_1000.10000.insulation.tsv",
-            ],
-        )
+        history = FigureSession("archived", self.spec).to_dict()
+        with tempfile.TemporaryDirectory() as directory:
+            adapter = CfizzRenderAdapter(FigureSpecValidator(), directory)
+            for kind in ARCHIVED_REGION_TYPES:
+                history["revisions"][0]["spec"]["figure_type"] = kind
+                session = FigureSession.from_dict(history)
+                self.assertEqual(session.current_spec["figure_type"], kind)
+                with self.assertRaisesRegex(ValueError, "尚未接入"):
+                    adapter.build_request(session.current_spec, inspect_files=False)
 
     def test_confirmed_companions_are_bound_by_sample_not_candidate_order(self):
         hics = [

@@ -7,8 +7,9 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List, Optional
 
+from . import upstream
 from .figure_spec import FigureSpecValidator, ValidationResult
-from .companions import valid_oe_matrix, companion_resolution, discover_companion, is_differential_tad_table
+from .companions import valid_oe_matrix, companion_resolution, discover_companion
 from .insulation_windows import select_insulation_window
 from .parameters import (
     effective_workflow_options,
@@ -20,7 +21,7 @@ from .parameters import (
 _WORKFLOW_FIGURE_TYPES = {
     "hic_multi", "compartment_multi", "loop_integrated", "loop_integrated_multi",
     "tad_multi", "loop_multi", "tracks_mixed", "tracks_integrated",
-    "compartment_diff_region", "tad_diff_region", "loop_diff_region",
+    "tad_insulation",
 }
 
 
@@ -194,9 +195,7 @@ class CfizzRenderAdapter:
         if resolution == "auto":
             raise ValueError("无法自动确定分辨率；请安装 cooler 以读取 mcool 元数据，或明确指定分辨率。")
 
-        if figure_type == "tad_insulation" and len(hic_layers) != 1:
-            raise ValueError("Hi-C + insulation 联合图需要且只能选择一个 Hi-C 和一个 Insulation TSV。")
-        elif figure_type == "loop_heatmap" and len(hic_layers) > 1:
+        if figure_type == "loop_heatmap" and len(hic_layers) > 1:
             for index, layer in enumerate(hic_layers):
                 source = sources[layer["source_id"]]
                 source_path = str(self.validator.inspector.resolve_path(source["path"])) if self.validator.inspector else source["path"]
@@ -247,6 +246,16 @@ class CfizzRenderAdapter:
                     hic[key] = style[key]
             hics.append(hic)
 
+        return self._integrated_request(resolved, validation, sources, hics, track_layers, resolution)
+
+    def _integrated_request(
+        self, resolved: Dict[str, Any], validation: ValidationResult, sources: Dict[str, Dict[str, Any]],
+        hics: List[Dict[str, Any]], track_layers: List[Any], resolution: int,
+        limits: Optional[Dict[str, Any]] = None,
+    ) -> RenderRequest:
+        """Pass visible tracks and the same layout to every integrated Hi-C and TAD figure."""
+        figure_type = resolved["figure_type"]
+        analysis = resolved["analysis"]
         tracks = []
         track_heights = []
         for panel, layer in track_layers:
@@ -289,8 +298,12 @@ class CfizzRenderAdapter:
             "resolution": resolution,
             "balance": analysis.get("balance", True),
         }
+        if limits:
+            kwargs.update({k: limits[k] for k in ("vmin", "vmax") if limits.get(k) is not None})
+        entrypoint = (upstream.callable_name(figure_type) if figure_type in {"tad_insulation", "tad_multi"}
+                      else "cfizz.api.quick_plot_integrated")
         return RenderRequest(
-            entrypoint="cfizz.api.quick_plot_integrated",
+            entrypoint=entrypoint,
             kwargs=kwargs,
             output_prefix=str(output_prefix_path),
             expected_artifacts=expected_artifacts,
@@ -368,9 +381,7 @@ class CfizzRenderAdapter:
                         style["window_size"] = select_insulation_window((source_path,), style.get("window_size"))
                     chroms = metadata.get("chromosomes") or []
                     chrom = str(resolved["viewport"]["chrom"])
-                    if chroms and chrom not in chroms and (
-                        match is not None or resolved.get("figure_type") != "tad_insulation"
-                    ):
+                    if chroms and chrom not in chroms:
                         raise ValueError(f"{Path(source_path).name} 没有当前区域的染色体 {chrom}。")
                 style[key] = source_path
 
@@ -448,214 +459,60 @@ class CfizzRenderAdapter:
                 "balance": common["balance"], "output_prefix": output_prefix,
                 "formats": tuple(formats), "dpi": export.get("dpi", 300),
             }
-        elif figure_type == "tad_diff_region":
-            # The differential-region example is an integrated CFIZZ figure,
-            # not a single-sample insulation plot.  Each Hi-C panel must carry
-            # its own insulation grid; the selected differential boundary TSV
-            # determines the viewport but is not substituted for insulation.
-            if len(hic_sources) < 2:
-                raise ValueError("TAD 差异区域图至少需要两个明确选择的 cool/mcool 数据源。")
-            explicit_insulations = typed("insulation_tsv")
-            if len(explicit_insulations) < len(hic_sources):
-                raise ValueError(
-                    "TAD 差异区域图需要每个 Hi-C 样本各自对应的 Insulation TSV；"
-                    "请在文件配对面板中补齐并确认样本对应关系。"
-                )
-            insulation_paths = self._selected_companions(
-                hic_sources, explicit_insulations, path, "Insulation"
-            )
-            insulation_resolutions: list[int] = []
-            for insulation_path in insulation_paths:
-                candidate = next(
-                    (
-                        item for item in explicit_insulations
-                        if str(Path(path(item)).resolve()).casefold()
-                        == str(Path(insulation_path).resolve()).casefold()
-                    ),
-                    None,
-                )
-                value = (candidate or {}).get("resolution") if candidate else None
-                value = value or companion_resolution(insulation_path)
-                if value:
-                    insulation_resolutions.append(int(value))
-            if len(set(insulation_resolutions)) > 1:
-                values = "、".join(f"{value:,} bp" for value in sorted(set(insulation_resolutions)))
-                raise ValueError(f"所选 Insulation 文件的 bin 宽度不一致（{values}），不能进行 TAD 差异区域对比。")
-            if insulation_resolutions:
-                common["resolution"] = insulation_resolutions[0]
-
-            # A workflow may receive either the optional global differential
-            # table or one ordinary boundary grid per selected Hi-C sample.
-            # Ordinary grids are compared by the viewport selector; the
-            # renderer itself obtains boundary overlays from each Insulation
-            # file.  Never accept several window sizes for one sample because
-            # that makes both pairing and the selected range ambiguous.
-            boundary_sources = typed("tad_tsv")
-            differential_boundaries = [
-                item for item in boundary_sources if is_differential_tad_table(path(item))
-            ]
-            if len(differential_boundaries) > 1:
-                raise ValueError(
-                    "TAD 差异区域图只能选择一个全局 differential boundary TSV；"
-                    "请取消多余的差异结果文件。"
-                )
-            if differential_boundaries and len(boundary_sources) > 1:
-                raise ValueError(
-                    "已选择全局 differential boundary TSV，不能再混选各样本的普通 boundaries TSV。"
-                )
-            if not differential_boundaries:
-                if len(boundary_sources) < len(hic_sources):
-                    raise ValueError(
-                        "TAD 差异区域图需要每个 Hi-C 样本各自对应一个 boundaries TSV，"
-                        "或选择一个全局 differential boundary TSV。"
-                    )
-                # Validates sample pairing and rejects multiple boundary
-                # windows belonging to the same sample.
-                self._selected_companions(
-                    hic_sources, boundary_sources, path, "TAD boundaries"
-                )
-
-            options = self._validated_workflow_options(
-                figure_type, resolved.get("workflow_options") or {}
-            )
-            layout = resolved["layout"]
-            hics = []
-            for index, (source, insulation_path) in enumerate(zip(hic_sources, insulation_paths)):
-                hics.append({
-                    "file": path(source),
-                    "name": sample_names[index],
-                    "cmap": options.get("cmap", "Reds"),
-                    "triangle_ratio": options.get("triangle_ratio", 0.5),
-                    "flip_vertical": bool(index % 2) if len(hic_sources) == 2 else False,
-                    "color_scale": options.get("color_scale", "linear"),
-                    "balance": common["balance"],
-                    "resolution": common["resolution"],
-                    "insulation_path": insulation_path,
-                    "window_size": options.get("window_size", 100_000),
-                    "boundary_cmap": options.get("boundary_cmap", "Blues"),
-                    "boundary_alpha": options.get("boundary_alpha", 0.9),
-                })
-
-            tracks = []
-            track_heights = []
-            for panel, layer in track_layers:
-                source = selected_sources.get(layer.get("source_id"))
-                if source is None:
-                    continue
-                track = _registered_track_config(
-                    figure_type, layer, source, path(source),
-                )
-                tracks.append(track)
-                if layer.get("height_cm") is not None:
-                    track_heights.append(float(layer["height_cm"]))
-                else:
-                    height = panel.get("height_cm", 1.0)
-                    track_heights.append(1.0 if height == "auto" else float(height) / max(1, len(panel.get("layers", []))))
-
-            entrypoint = "cfizz.api.quick_plot_integrated"
-            kwargs = {
-                "hics": hics,
-                "tracks": tracks or None,
-                "region": GenomeRange(common["chrom"], common["start"], common["end"]),
-                "output": output_prefix,
-                "n_tracks": len(tracks),
-                "track_heights_cm": track_heights or None,
-                "width_cm": layout.get("width_cm", 12),
-                "gap_cm": layout.get("gap_cm", 0.15),
-                "left_margin_cm": layout.get("left_margin_cm", 1.5),
-                "right_margin_cm": layout.get("right_margin_cm", 2),
-                "font_size": layout.get("font_size", 5),
-                "dpi": export.get("dpi", 300),
-                "formats": formats,
-                "resolution": common["resolution"],
-                "balance": common["balance"],
-            }
-        elif figure_type == "tad_multi":
-            if len(hic_sources) < 2:
+        elif figure_type in {"tad_insulation", "tad_multi"}:
+            single = figure_type == "tad_insulation"
+            if single and (len(hic_layers) != 1 or len(hic_sources) != 1):
+                raise ValueError("Hi-C + insulation 联合图需要且只能选择一个 Hi-C 和一个 Insulation TSV。")
+            if not single and len(hic_sources) < 2:
                 raise ValueError("多样本 TAD 对比至少需要两个 cool/mcool 数据源。")
-            explicit_insulations = typed("insulation_tsv")
-            companions = []
-            for source in hic_sources:
-                source_path = path(source)
-                source_sample = re.sub(
-                    r"[^a-z0-9]+", "", str(source.get("sample") or Path(source_path).stem).casefold()
-                )
-                exact = [
-                    item for item in explicit_insulations
-                    if re.sub(
-                        r"[^a-z0-9]+", "", str(item.get("sample") or Path(path(item)).stem).casefold()
-                    ) == source_sample
-                ]
-                matched = exact or [
-                    item for item in explicit_insulations
-                    if source_sample and source_sample in re.sub(
-                        r"[^a-z0-9]+", "", str(item.get("sample") or item.get("label") or Path(path(item)).stem).casefold()
-                    )
-                ]
-                if not matched and len(hic_sources) == 1 and len(explicit_insulations) == 1:
-                    matched = explicit_insulations
-                if len(matched) > 1:
-                    names = "、".join(Path(path(item)).name for item in matched)
-                    raise ValueError(f"{Path(source_path).name} 匹配到多个 insulation 文件（{names}）；请在生成前明确确认样本对应关系。")
-                if not matched:
-                    raise ValueError(
-                        f"未找到与 {Path(source_path).name} 匹配的 CFIZZ insulation TSV；"
-                        "多样本 TAD 图要求每个 Hi-C 样本绑定自己的 insulation 文件。"
-                    )
-                explicit_path = path(matched[0])
-                companions.append((
-                    explicit_path,
-                    matched[0].get("resolution") or companion_resolution(explicit_path),
-                ))
-            insulation_paths = [item[0] for item in companions]
-            companion_resolutions = {int(item[1]) for item in companions if item[1]}
-            if len(companion_resolutions) > 1:
-                values = "、".join(f"{value:,} bp" for value in sorted(companion_resolutions))
+            insulations = typed("insulation_tsv")
+            if single:
+                options = hic_layers[0].get("style", {})
+                if len(insulations) > 1:
+                    raise ValueError("单样本 TAD 图只能选择一个 Insulation TSV。")
+                if insulations:
+                    insulation_paths = [path(insulations[0])]
+                elif options.get("insulation_path"):
+                    insulation_paths = [path({"path": options["insulation_path"]})]
+                else:
+                    insulation_paths = self._companions(hic_sources, path, "insulation")
+            else:
+                options = self._validated_workflow_options(figure_type, resolved.get("workflow_options") or {})
+                insulation_paths = self._selected_companions(hic_sources, insulations, path, "insulation")
+
+            # CFIZZ indexes each boundary on the insulation grid. A different
+            # Hi-C bin width drops boundaries even when the window is valid.
+            by_path = {path(item): item for item in insulations}
+            grids = {
+                self._table_grid_resolution(by_path.get(table, {"type": "insulation_tsv"}), table,
+                                            inspect_files=inspect_files)
+                for table in insulation_paths
+            }
+            grids.discard(None)
+            if len(grids) > 1:
+                values = "、".join(f"{value:,} bp" for value in sorted(grids))
                 raise ValueError(f"所选 insulation 文件的 bin 宽度不一致（{values}），不能放在同一张 TAD 对比图中。")
-            # TAD boundary rows are indexed using the insulation bin width.
-            # Using the current Hi-C display resolution here (for example
-            # 5 kb with a 10 kb insulation file) makes CFIZZ reject every row
-            # with “Interval length must match resolution”.
-            if companion_resolutions:
-                common["resolution"] = companion_resolutions.pop()
-            options = self._validated_workflow_options(
-                figure_type, resolved.get("workflow_options") or {}
-            )
-            layout = resolved["layout"]
+            resolution = next(iter(grids), common["resolution"])
+            requested = options if single else (resolved.get("workflow_options") or {})
+            window_size = select_insulation_window(insulation_paths, requested.get("window_size"))
             hics = [
                 {
                     "file": path(source),
-                    "name": sample_names[index],
-                    "cmap": options["cmap"],
-                    "color_scale": options["color_scale"],
-                    "triangle_ratio": options["triangle_ratio"],
-                    "flip_vertical": bool(index % 2) if len(hic_sources) == 2 else False,
+                    "name": _sample_title(source, hic_layers[0]) if single else sample_names[index],
+                    "cmap": options.get("cmap", "Reds"),
+                    "color_scale": options.get("color_scale", "linear"),
+                    "triangle_ratio": options.get("triangle_ratio", 1),
+                    "flip_vertical": options.get("flip_vertical", False) if single else len(hic_sources) == 2 and index == 1,
                     "balance": common["balance"],
-                    "resolution": common["resolution"],
+                    "resolution": resolution,
                     "insulation_path": insulation_paths[index],
-                    "boundary_cmap": options["boundary_cmap"],
-                    "boundary_alpha": options["boundary_alpha"],
+                    "window_size": window_size,
+                    "boundary_cmap": options.get("boundary_cmap", "Blues"),
+                    "boundary_alpha": options.get("boundary_alpha", 0.9),
                 }
                 for index, source in enumerate(hic_sources)
             ]
-            entrypoint = "cfizz.api.quick_plot_integrated"
-            kwargs = {
-                "hics": hics,
-                "tracks": [],
-                "region": GenomeRange(common["chrom"], common["start"], common["end"]),
-                "output": output_prefix,
-                "n_tracks": 0,
-                "width_cm": layout.get("width_cm", 12),
-                "gap_cm": layout.get("gap_cm", 0.15),
-                "left_margin_cm": layout.get("left_margin_cm", 1.5),
-                "right_margin_cm": layout.get("right_margin_cm", 2),
-                "font_size": layout.get("font_size", 5),
-                "dpi": export.get("dpi", 300),
-                "formats": formats,
-                "resolution": common["resolution"],
-                "balance": common["balance"],
-            }
-            kwargs.update({key: options[key] for key in ("vmin", "vmax") if options.get(key) is not None})
+            return self._integrated_request(resolved, validation, sources, hics, track_layers, resolution, options)
         elif figure_type in {"loop_integrated", "loop_integrated_multi"}:
             if len(hic_sources) < (2 if figure_type.endswith("_multi") else 1):
                 raise ValueError("整合 Loop 图缺少所需的 Hi-C 样本。")
@@ -684,15 +541,11 @@ class CfizzRenderAdapter:
                 "dpi": export.get("dpi", 300), "formats": formats,
                 "resolution": common["resolution"], "balance": common["balance"],
             }
-        elif figure_type in {"loop_multi", "loop_diff_region"}:
+        elif figure_type == "loop_multi":
             if not hic_sources:
                 raise ValueError("Loop 区域对比需要 cool/mcool 数据源。")
             explicit_loops = typed("loop_tsv", "bedpe")
-            loops_paths = (
-                [path(explicit_loops[0])] * len(hic_sources)
-                if figure_type == "loop_diff_region" and len(explicit_loops) == 1
-                else self._selected_companions(hic_sources, explicit_loops, path, "Loop")
-            )
+            loops_paths = self._selected_companions(hic_sources, explicit_loops, path, "Loop")
             entrypoint = "cfizz.api.plot_multi_heatmap_with_loops"
             kwargs = {
                 "mcool_paths": [path(item) for item in hic_sources],
@@ -731,7 +584,7 @@ class CfizzRenderAdapter:
                 "output_path": output_prefix, "resolution": common["resolution"],
                 "balance": common["balance"], "dpi": export.get("dpi", 300),
             }
-        elif figure_type in {"compartment_multi", "compartment_diff_region"}:
+        elif figure_type == "compartment_multi":
             if not hic_sources:
                 raise ValueError("多样本 Compartment 图需要 cool/mcool 和逐样本 E1 文件。")
             eig_sources = typed("compartment_tsv")
@@ -876,28 +729,12 @@ class CfizzRenderAdapter:
                 "请提供目录扫描结果中要求的计算产物。"
             )
 
-        if figure_type == "tad_multi":
-            window_size = select_insulation_window(
-                (hic["insulation_path"] for hic in kwargs["hics"]),
-                (resolved.get("workflow_options") or {}).get("window_size"),
-            )
-            for hic in kwargs["hics"]:
-                hic["window_size"] = window_size
-        elif figure_type in {"loop_integrated", "loop_integrated_multi"}:
+        if figure_type in {"loop_integrated", "loop_integrated_multi"}:
             # Explicit None bypasses CFIZZ's percentile limits and lets the
             # largest diagonal bin set the scale for the entire heatmap.
             kwargs.update({key: options[key] for key in ("vmin", "vmax") if options.get(key) is not None})
         else:
             kwargs.update(self._validated_workflow_options(figure_type, resolved.get("workflow_options") or {}))
-        if figure_type == "tad_diff_region":
-            window_size = select_insulation_window(
-                (hic["insulation_path"] for hic in kwargs["hics"]),
-                (resolved.get("workflow_options") or {}).get("window_size"),
-            )
-            kwargs["window_size"] = window_size
-            for hic in kwargs["hics"]:
-                hic["window_size"] = window_size
-
         return RenderRequest(
             entrypoint=entrypoint, kwargs=kwargs, output_prefix=output_prefix,
             expected_artifacts=expected, validation=validation,
@@ -1071,7 +908,6 @@ class CfizzRenderAdapter:
         progress("loading_renderer", 18)
         self.output_root.mkdir(parents=True, exist_ok=True)
         try:
-            from . import upstream
             from functools import partial
 
             self.cache_events.clear()
@@ -1109,23 +945,10 @@ class CfizzRenderAdapter:
                 if backend_type in upstream.COMPARTMENT_TYPES and backend_type != "compartment":
                     options.update(output=request.output_prefix, formats=export.get("formats", ["png", "svg", "pdf"]),
                                    dpi=export.get("dpi", 300))
-                if backend_type == "tad_insulation":
-                    self.backend.update(name="hybrid", upstream_functions=[
-                        "cfizz.io.read_cooler", "cfizz.io.insulation.read_insulation_scores",
-                        "cfizz.api.integrated.heatmap_tracks._plot_rotated_heatmap",
-                        "cfizz.api.integrated.heatmap_tracks._plot_tad_boundaries_on_heatmap",
-                    ])
                 renderer = partial(upstream.render, root, backend_type, **options)
             progress("running_analysis" if figure_type in _WORKFLOW_FIGURE_TYPES else "reading_and_rendering",
                      render_progress)
-            if figure_type in {"loop_diff_region", "tad_diff_region"} and spec.get("metadata", {}).get("comparison"):
-                from tempfile import TemporaryDirectory
-                from .regions import event_render_args
-
-                with TemporaryDirectory() as directory:
-                    renderer_result = renderer(**event_render_args(spec, request.kwargs, directory))
-            else:
-                renderer_result = renderer(**request.kwargs)
+            renderer_result = renderer(**request.kwargs)
         except Exception as exc:
             return RenderResult(False, [], request, f"绘图失败：{exc}")
         presentation = renderer_result if isinstance(renderer_result, dict) else {}
@@ -1164,7 +987,6 @@ class CfizzRenderAdapter:
     ) -> RenderRequest:
         entrypoints = {
             "hic_square": "cfizz.api.plot_hic_square",
-            "tad_insulation": "cfizz.api.plot_hic_insulation",
             "compartment": "cfizz.api.plot_hic_compartment",
             "loop_heatmap": "cfizz.api.plot_hic_loops",
             "loop_apa": "cfizz.api.plot_hic_loop_apa",
@@ -1176,12 +998,11 @@ class CfizzRenderAdapter:
         viewport = resolved["viewport"]
         companion_path = None
         oe_companion_path = None
-        if figure_type in {"compartment", "loop_heatmap", "loop_apa", "tad_insulation"}:
+        if figure_type in {"compartment", "loop_heatmap", "loop_apa"}:
             source_types = {
                 "compartment": {"compartment_tsv", "tsv"},
                 "loop_heatmap": {"loop_tsv", "bedpe"},
                 "loop_apa": {"loop_tsv", "bedpe"},
-                "tad_insulation": {"insulation_tsv"},
             }
             explicit = next((item for item in sources.values() if item.get("type") in source_types[figure_type] and item["id"] != source["id"]), None)
             if explicit:
@@ -1190,18 +1011,18 @@ class CfizzRenderAdapter:
             else:
                 kind = (
                     "compartment" if figure_type == "compartment"
-                    else "insulation" if figure_type == "tad_insulation" else "loops"
+                    else "loops"
                 )
                 companion = discover_companion(source_path, kind)
                 if companion is None:
                     requirement = (
                         "预计算 E1 TSV" if kind == "compartment"
-                    else "Insulation TSV" if figure_type == "tad_insulation" else "Loop BEDPE/TSV"
+                    else "Loop BEDPE/TSV"
                     )
                     raise ValueError(f"未找到与 {Path(source_path).name} 匹配的{requirement}；请把配套文件放在样本目录或 output 目录。")
                 companion_path = str(companion.path)
                 companion_resolution = companion.resolution
-            if companion_resolution and (figure_type != "tad_insulation" or not explicit):
+            if companion_resolution:
                 resolution = companion_resolution
             if figure_type == "compartment":
                 explicit_oe = next((item for item in sources.values()
@@ -1240,7 +1061,6 @@ class CfizzRenderAdapter:
                 "start": viewport["start"],
                 "end": viewport["end"],
                 "resolution": resolution,
-                "window_size": select_insulation_window((companion_path,), hic_style.get("window_size")) if figure_type == "tad_insulation" else hic_style.get("window_size", 100_000),
                 "balance": resolved["analysis"].get("balance", True),
                 "output": output_prefix,
                 "dpi": export.get("dpi", 300),
@@ -1261,8 +1081,6 @@ class CfizzRenderAdapter:
                 "min_distance": hic_style.get("min_distance", 10),
                 "boundary_cmap": hic_style.get("boundary_cmap", "Blues_r"),
                 "boundary_alpha": hic_style.get("boundary_alpha", 0.9),
-                "color": hic_style.get("line_color", "#1f77b4"),
-                "boundary_color": hic_style.get("boundary_color", "#d62728"),
                 "boundary_width": hic_style.get("boundary_width", 2),
                 "show_boundaries": hic_style.get("show_boundaries", True),
                 "width_cm": hic_style.get("width_cm", 25.4),

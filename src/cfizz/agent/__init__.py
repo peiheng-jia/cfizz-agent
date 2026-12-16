@@ -1,7 +1,7 @@
 """Deterministic backend primitives for the conversational CFIZZ Agent."""
 
-__version__ = "0.3.0"
-API_REVISION = 19
+__version__ = "0.3.1"
+API_REVISION = 20
 
 from .adapter import CfizzRenderAdapter, RenderRequest, RenderResult
 from .capabilities import CapabilityCall, CapabilityRegistry, FigureTargetResolver, TargetSelector

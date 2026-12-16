@@ -2,6 +2,11 @@
 import re
 
 _MESSAGES = {
+    "单样本 TAD 图只能选择一个 Insulation TSV。": "Select only one insulation TSV for a single-sample TAD plot.",
+    "所选 insulation 文件的 bin 宽度不一致，无法比较。": "Select insulation tables with the same bin width.",
+    "文件或图形版本已更改，请在右侧重新核对配对。": "The files or revision changed. Check the pairings on the right.",
+    "该图形没有待确认的样本配对。": "No sample pairing is pending for this figure.",
+    "差异区域图暂未开放。可以使用普通多样本对比查看所选区域。": "Differential region plots are unavailable. Use a standard multi-sample comparison to view the region.",
     "当前图形不支持叠加 TAD 或 Loop 标注。": "This figure does not support TAD or Loop overlays.",
     "请确认每个可见 Hi-C 样本的文件配对。": "Confirm a pairing for each visible Hi-C sample.",
     "请为每个样本选择相同类型的标注。": "Select the same overlay types for each sample.",

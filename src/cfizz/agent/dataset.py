@@ -186,11 +186,6 @@ def prepare_workflow_selection(
             raise ValueError(f"“{item['label']}”还需要从 {labels} 中至少选择 {minimum} 个文件。")
 
     pairing = contract.get("pairing") or {}
-    if workflow_bindings and figure_type in {"loop_diff_region", "tad_diff_region"}:
-        roles = ["loops"] if figure_type == "loop_diff_region" else ["insulation", "boundaries"]
-        if any(len(by_role.get(role, [])) != len(by_role.get("hic", [])) for role in roles):
-            raise ValueError("Select one result of each type per Hi-C sample.")
-        pairing = {"anchor_role": "hic", "companion_roles": roles, "requires_confirmation": True}
     if not pairing:
         return scan, []
     anchor_role = str(pairing.get("anchor_role") or "hic")

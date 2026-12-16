@@ -130,27 +130,6 @@ def render_tracks(args, *, standalone):
                 if clipped else []}
 
 
-def render_insulation(args):
-    from cfizz_bridge.insulation_panel import plot_hic_with_insulation as plot_panel
-    import numpy as np
-    from cfizz.io import read_cooler
-    from cfizz.io.insulation import read_insulation_scores
-
-    region = {key: args[key] for key in ("chrom", "start", "end")}
-    matrix = read_cooler(args["source_path"], resolution=args["resolution"]).fetch(
-        region["chrom"], region["start"], region["end"], balance=args.get("balance", False)
-    )
-    scores = read_insulation_scores(args["companion_path"], windows=args["window_size"], **region)
-    if scores is None or scores.empty:
-        raise ValueError("No insulation data in this region at the selected window")
-    options = {key: args[key] for key in (
-        "companion_path", "window_size", "resolution", "cmap", "boundary_color", "color",
-        "boundary_cmap", "boundary_alpha", "font_size",
-    )}
-    figure = plot_panel(np.nan_to_num(matrix, nan=0.0), scores, **region, **options)
-    export_figure(figure, args["output"], args)
-
-
 def render_compartment(args):
     from cfizz.viz import compartment
     from cfizz_bridge.presentation import colorbars
@@ -278,10 +257,7 @@ def main():
             path = chromosome_oe(**args, report=report)
         print(json.dumps(path))
         return
-    if request["figure_type"] == "tad_insulation":
-        render_insulation(args)
-        return
-    if request["figure_type"] in {"compartment", "compartment_multi", "compartment_diff_region"}:
+    if request["figure_type"] in {"compartment", "compartment_multi"}:
         render_compartment(args)
         return
     if request["figure_type"] == "tracks_mixed" or ("region" in args and "hics" in args):
@@ -292,7 +268,7 @@ def main():
     if request["figure_type"] == "loop_heatmap":
         render_loops(single_loop_options(args))
         return
-    if request["figure_type"] in {"loop_multi", "loop_diff_region"}:
+    if request["figure_type"] in {"loop_multi"}:
         render_loops(args)
         return
     if request["figure_type"] == "hic_square":

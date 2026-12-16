@@ -37,7 +37,7 @@ class FigureTypeCatalogueTests(unittest.TestCase):
 
     def test_tad_multi_contract_requires_confirmed_sample_pairing(self):
         contract = FIGURE_TYPE_BY_ID["tad_multi"]["input_contract"]
-        self.assertEqual(contract["allowed_roles"], ["hic", "insulation"])
+        self.assertEqual(set(contract["allowed_roles"]), {"hic", "insulation", "signal", "gene_annotation", "intervals"})
         self.assertEqual(contract["roles"]["hic"]["min"], 2)
         self.assertTrue(contract["roles"]["insulation"]["per_anchor"])
         self.assertEqual(contract["pairing"]["companion_roles"], ["insulation"])

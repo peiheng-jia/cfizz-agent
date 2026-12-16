@@ -199,17 +199,17 @@ def test_compartment_requires_matching_e1_grid_and_preserves_labels(tmp_path):
     args = dict(output=str(tmp_path / "comp"), formats=["svg"], dpi=100, chrom="chr1",
                 resolution=100, start_pos=0, end_pos=200, sample_names=["Control A"],
                 eig_tsv_paths=[str(table)], oe_npy_paths=[str(matrix)], plot_size=4, bar_height_ratio=0.4)
-    upstream.render(root, "compartment_diff_region", **args)
+    upstream.render(root, "compartment_multi", **args)
     assert "Control A" in (tmp_path / "comp.svg").read_text()
     assert not (tmp_path / "comp.png").exists()
     # The same two enclosing bins must be drawn for a non-aligned viewport.
-    upstream.render(root, "compartment_diff_region", **dict(args, start_pos=25, end_pos=175,
+    upstream.render(root, "compartment_multi", **dict(args, start_pos=25, end_pos=175,
                     positive_color="#124477", negative_color="#857112", font_size=7))
     svg = (tmp_path / "comp.svg").read_text()
     assert "#124477" in svg and "#857112" in svg
     args["end_pos"] = 300
     with pytest.raises(RuntimeError, match="E1 bins"):
-        upstream.render(root, "compartment_diff_region", **args)
+        upstream.render(root, "compartment_multi", **args)
 
 
 @pytest.mark.parametrize("kind", ["tracks_mixed", "tracks_integrated", "hic_triangle_multi"])
@@ -258,7 +258,7 @@ def test_track_exports_with_gene_rows_and_grouped_axes(kind, tmp_path, monkeypat
     assert "Enhancers" in svg and "hiPSC_nor ATAC" in svg and "FOXJ1" in svg
 
 
-def test_hybrid_insulation_preserves_style_and_provenance(tmp_path):
+def test_insulation_uses_canonical_boundary_overlay_and_layout(tmp_path):
     import json
     from cfizz.agent.adapter import CfizzRenderAdapter
     from cfizz.agent.figure_spec import FigureSpecValidator
@@ -275,7 +275,7 @@ def test_hybrid_insulation_preserves_style_and_provenance(tmp_path):
     spec["panels"] = spec["panels"][:1]
     spec["panels"][0]["layers"] = spec["panels"][0]["layers"][:1]
     spec["panels"][0]["layers"][0]["style"].update(
-        line_color="#123456", boundary_color="#008877", window_size=50000,
+        boundary_cmap="Greys", boundary_alpha=0.7, window_size=50000,
     )
     table = tmp_path / "sample.insulation.tsv"
     table.write_text("chrom\tstart\tend\tlog2_insulation_score_50000\tis_boundary_50000\n" +
@@ -286,11 +286,47 @@ def test_hybrid_insulation_preserves_style_and_provenance(tmp_path):
     adapter = CfizzRenderAdapter(FigureSpecValidator(DataInspector([str(root), str(tmp_path)])), tmp_path)
     result = adapter.render(spec, inspect_files=False)
     assert result.success, result.error
-    assert adapter.backend["name"] == "hybrid"
+    assert adapter.backend["name"] == "canonical"
     assert adapter.backend["commit"] == upstream.COMMIT
-    assert "cfizz.io.insulation.read_insulation_scores" in adapter.backend["upstream_functions"]
+    assert adapter.backend["callable"] == result.request.entrypoint == "cfizz.api.integrated.quick_plot.quick_plot_integrated"
+    args = result.request.kwargs
+    hic, = args["hics"]
+    assert hic["insulation_path"] == str(table)
+    assert (hic["window_size"], hic["boundary_cmap"], hic["boundary_alpha"]) == (50000, "Greys", 0.7)
+    for key in ("width_cm", "gap_cm", "left_margin_cm", "right_margin_cm", "font_size"):
+        assert args[key] == spec["layout"][key]
     svg = (tmp_path / "joint.svg").read_text()
-    assert "#123456" in svg and "#008877" in svg and "Insulation score" in svg
+    assert hic["name"] in svg and "chr17" in svg and "Insulation score" not in svg
+
+
+def test_multi_tad_exports_visible_genes_with_the_correct_samples(tmp_path):
+    import json
+    from cfizz.agent.adapter import CfizzRenderAdapter
+    from cfizz.agent.figure_spec import FigureSpecValidator
+    from cfizz.agent.inspection import DataInspector
+
+    if upstream.configured_root() is None:
+        pytest.skip("Install the pinned renderer for export checks")
+    root = Path(__file__).resolve().parents[2]
+    spec = json.loads((root / "docs/examples/figure-spec.integrated-demo.json").read_text())
+    spec["figure_type"] = "tad_multi"
+    spec["analysis"]["resolution"] = 10000
+    for panel in spec["panels"]:
+        for layer in panel["layers"]:
+            layer["visible"] = layer["kind"] in {"hic", "genes"}
+    tables = root / "demo/output/5_1_primary_analysis_template/1_computation/tad"
+    for sample in ("hiPSC_var", "hiPSC_nor"):
+        table = next((tables / sample).glob("*.10000.insulation.tsv"))
+        spec["data_sources"].append(dict(id=sample, type="insulation_tsv", sample=sample, path=str(table)))
+    spec["export"].update(formats=["svg"], output_basename="tads", dpi=100)
+    adapter = CfizzRenderAdapter(FigureSpecValidator(DataInspector([str(root)])), tmp_path)
+    result = adapter.render(spec, inspect_files=False)
+    assert result.success, result.error
+    args = result.request.kwargs
+    assert [Path(hic["insulation_path"]).parent.name for hic in args["hics"]] == ["hiPSC_nor", "hiPSC_var"]
+    assert args["n_tracks"] == len(args["track_heights_cm"]) == 1
+    assert Path(args["tracks"][0]["file"]).name == "FOXJ1.gtf"
+    assert "FOXJ1" in (tmp_path / "tads.svg").read_text()
 
 
 def test_independent_heatmaps_keep_sample_scales_and_titles(tmp_path):

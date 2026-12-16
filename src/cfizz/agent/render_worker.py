@@ -45,9 +45,12 @@ def run_worker(request_path: Path, result_path: Path, progress_path: Path) -> in
         adapter.cache_root = request.get("oe_cache_root")
         result = adapter.render(request["spec"], progress_callback=report)
         args = result.request.kwargs
-        parameters = {key: args[key] for key in (
-            "resolution", "window_size", "boundary_cmap", "boundary_alpha", "boundary_color", "color"
-        ) if key in args} if request["spec"]["figure_type"] == "tad_insulation" else {}
+        parameters = {}
+        if request["spec"]["figure_type"] in {"tad_insulation", "tad_multi"}:
+            hic = args["hics"][0]
+            parameters = {key: hic[key] for key in (
+                "resolution", "window_size", "boundary_cmap", "boundary_alpha", "triangle_ratio"
+            )}
         _write_json(
             result_path,
             {

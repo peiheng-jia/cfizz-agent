@@ -1,8 +1,8 @@
-const EXPECTED_API_REVISION = 19;
+const EXPECTED_API_REVISION = 20;
 const LOCAL_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
 const LOCAL_UPLOAD_SUFFIXES = new Set(['.cool','.mcool','.bw','.bigwig','.gtf','.gff','.gff3','.bed','.bedpe','.tsv','.txt','.npy']);
 const storedFigureZoom = Number.parseInt(localStorage.getItem('cfizz-figure-zoom') || '', 10);
-const state = { sessionId: null, session: null, chatSessionPromise: null, activeJob: null, activeJobInfo: null, previewSessionId: null, previewVersionId: null, datasetActionInFlight: false, datasetPreviewController: null, provider: 'local', planners: [], figureTypes: [], referenceBuilds: [], datasetScan: null, datasetSources: [], activeDatasetKey: null, pendingDatasetPath: null, pendingDatasetOptions: null, datasetSourceRestoring: false, activeWorkflow: null, fileOverrides: {}, contextActiveSourceKey: null, contextFileRole: 'all', contextSelectedPaths: null, contextShowAllSelected: false, contextDraftSelection: null, contextPickerSourceKey: null, contextPickerRole: 'compatible', contextPickerDirectories: {}, recentWorkspaceOperation: null, renderTimer: null, renderStartedAt: null, language: localStorage.getItem('cfizz-language') || 'zh-CN', regionEdited: false, figureZoom: Number.isFinite(storedFigureZoom) && storedFigureZoom >= 40 && storedFigureZoom <= 200 ? storedFigureZoom : 80 };
+const state = { sessionId: null, session: null, chatSessionPromise: null, activeJob: null, activeJobInfo: null, previewSessionId: null, previewVersionId: null, datasetActionInFlight: false, datasetPreviewController: null, provider: 'local', planners: [], figureTypes: [], referenceBuilds: [], datasetScan: null, datasetSources: [], activeDatasetKey: null, pendingDatasetPath: null, pendingDatasetOptions: null, datasetSourceRestoring: false, activeWorkflow: null, pendingPairing: null, fileOverrides: {}, contextActiveSourceKey: null, contextFileRole: 'all', contextSelectedPaths: null, contextShowAllSelected: false, contextDraftSelection: null, contextPickerSourceKey: null, contextPickerRole: 'compatible', contextPickerDirectories: {}, recentWorkspaceOperation: null, renderTimer: null, renderStartedAt: null, language: localStorage.getItem('cfizz-language') || 'zh-CN', regionEdited: false, figureZoom: Number.isFinite(storedFigureZoom) && storedFigureZoom >= 40 && storedFigureZoom <= 200 ? storedFigureZoom : 80 };
 const $ = (id) => document.getElementById(id);
 
 function openDialog(id, focusId='') {
@@ -165,6 +165,11 @@ async function previewDatasetRegion(requestId) {
     setDatasetRegionStatus(t('regionNeedsInputs', readiness.missing || t('requiredInput')));
     return;
   }
+  const bindings = confirmedBindings(item, selectedDatasetPaths());
+  if (item.input_contract?.pairing?.requires_confirmation && !bindings.length) {
+    setDatasetRegionStatus(state.language === 'en' ? 'Confirm sample pairings before previewing.' : '确认样本配对后可预览范围。');
+    return;
+  }
   const controller = new AbortController();
   state.datasetPreviewController?.abort();
   state.datasetPreviewController = controller;
@@ -175,6 +180,7 @@ async function previewDatasetRegion(requestId) {
       body:JSON.stringify({
         session_id:`viewport_preview_${Date.now()}`,
         preview_only:true,
+        workflow_bindings:bindings, pairings_confirmed:bindings.length > 0,
         path:state.datasetScan.path,
         source_paths:state.datasetScan.sourcePaths || [state.datasetScan.path],
         gene:datasetQuery(),
@@ -727,9 +733,21 @@ function updateSession(payload) {
     state.previewSessionId !== payload.session_id || state.previewVersionId !== payload.version_id
     || (state.previewSpecHash && payload.spec_hash && state.previewSpecHash !== payload.spec_hash)
   )) clearFigurePreview();
+  if (state.session?.session_id !== payload.session_id || state.session?.version_id !== payload.version_id) {
+    state.pendingPairing = null;
+  }
   state.session = payload;
   const spec = payload.spec;
   const draft = Boolean((spec.metadata || {}).draft);
+  const archived = Boolean(payload.archived_artifact_urls);
+  if (archived) {
+    const en = state.language === 'en';
+    const urls = payload.archived_artifact_urls;
+    if (urls.length) displayArtifacts(payload, urls);
+    setStatus(en ? 'Archived version' : '历史版本', '', urls.length
+      ? (en ? 'Showing the saved figure.' : '正在显示已保存的图形。')
+      : (en ? 'No saved figure is available.' : '此版本没有已保存的图形。'));
+  }
   const titleType = state.figureTypes.find(item => Object.values(item.label_i18n || {}).includes(spec.title));
   $('figureTitle').textContent = spec.metadata?.draft ? t('noFigure') : titleType ? contextFigureLabel(titleType) : spec.title;
   $('regionLabel').textContent = spec.figure_type === 'compartment_saddle'
@@ -742,10 +760,10 @@ function updateSession(payload) {
   $('versionLabel').textContent = payload.version_id;
   $('undoButton').disabled = !payload.can_undo;
   $('redoButton').disabled = !payload.can_redo;
-  $('publicationPreset').disabled = draft;
-  $('figureSettings').hidden = draft;
+  $('publicationPreset').disabled = draft || archived;
+  $('figureSettings').hidden = draft || archived;
   $('addOverlays').hidden = draft || !['tracks_integrated','hic_triangle','hic_triangle_multi'].includes(spec.figure_type);
-  if (!draft) loadLayoutControls(payload.session_id, payload.version_id);
+  if (!draft && !archived) loadLayoutControls(payload.session_id, payload.version_id);
   if (draft) $('figureTypeSelect').value = '';
   else if (spec.figure_type) $('figureTypeSelect').value = spec.figure_type;
   updateFigureTypeHint();
@@ -877,8 +895,8 @@ function updateWorkflowReadiness() {
 
 function contextCategoryLabels() {
   return state.language === 'en'
-    ? {basic_hic:'Basic Hi-C', comparison:'Comparison', compartment:'Compartment', tad:'TAD', loop:'Loop', tracks:'Multi-omics tracks', differential:'Altered-feature visualization'}
-    : {basic_hic:'基础 Hi-C', comparison:'样本对比', compartment:'Compartment', tad:'TAD', loop:'Loop', tracks:'多组学轨道', differential:'Altered-feature 可视化'};
+    ? {basic_hic:'Basic Hi-C', comparison:'Comparison', compartment:'Compartment', tad:'TAD', loop:'Loop', tracks:'Multi-omics tracks'}
+    : {basic_hic:'基础 Hi-C', comparison:'样本对比', compartment:'Compartment', tad:'TAD', loop:'Loop', tracks:'多组学轨道'};
 }
 
 function contextFigureLabel(item) {
@@ -891,8 +909,6 @@ function contextFigureLabel(item) {
     loop_heatmap:'Loop heatmap', loop_integrated:'Integrated loop-annotated heatmap',
     loop_multi:'Multi-sample loop comparison', loop_integrated_multi:'Multi-sample integrated loop comparison',
     tracks_integrated:'Integrated Hi-C multi-omics view', tracks_mixed:'Track-only view',
-    compartment_diff_region:'Altered compartment regions', tad_diff_region:'Altered TAD regions',
-    loop_diff_region:'Altered loop regions',
   };
   return labels[item.id] || item.label;
 }
@@ -937,6 +953,10 @@ function commitContextFileSelection(selection) {
   const removed = previous.filter(path => !nextKeys.has(datasetPathKey(path))).map(describe);
   state.contextSelectedPaths = next;
   if (added.length || removed.length) {
+    state.pendingPairing = null;
+    const matches = state.figureTypes.filter(item => item.input_contract?.pairing?.requires_confirmation
+      && workflowReadiness(item, next).ready && next.every(path => workflowRelevantRoles(item).has(byKey.get(datasetPathKey(path)).role)));
+    if (matches.length === 1 && !confirmedBindings(matches[0], next).length) offerPairing(matches[0], next, false);
     state.recentWorkspaceOperation = {
       action:'analysis_file_selection_changed', added, removed,
       selected_count:next.length,
@@ -1247,6 +1267,10 @@ async function chooseContextFigure(item) {
     openContextFilePicker();
     return;
   }
+  if (item.input_contract?.pairing?.requires_confirmation) {
+    const paths = contextSelectedDatasetPaths();
+    return startWorkflow(item, contextFigureLabel(item), projectedDatasetPathsForFigure(item, paths, paths));
+  }
   if (item.selection_mode === 'conversation') {
     openDialog('figureTypeDialog');
     requestAnimationFrame(() => openWorkflowConfigurator(item, contextFigureLabel(item)));
@@ -1270,8 +1294,8 @@ function renderContextFigureTree() {
     const empty = document.createElement('div'); empty.className = 'context-empty'; empty.textContent = state.language === 'en' ? 'Loading visualizations…' : '正在读取图形目录……'; target.appendChild(empty); return;
   }
   const labels = contextCategoryLabels();
-  const icons = {basic_hic:'▦', comparison:'⇄', compartment:'C', tad:'⌗', loop:'∞', pileup:'◉', tracks:'≋', differential:'±'};
-  const order = ['basic_hic','comparison','compartment','tad','loop','tracks','differential','pileup'];
+  const icons = {basic_hic:'▦', comparison:'⇄', compartment:'C', tad:'⌗', loop:'∞', pileup:'◉', tracks:'≋'};
+  const order = ['basic_hic','comparison','compartment','tad','loop','tracks','pileup'];
   const entries = state.figureTypes.map(item => ({item, availability:contextFigureAvailability(item)}));
   const readyCount = entries.filter(entry => entry.availability.kind === 'ready').length;
   const availableCount = entries.filter(entry => entry.availability.kind === 'available').length;
@@ -1340,6 +1364,7 @@ function renderContextFigureTree() {
 function renderWorkspaceContext() {
   if (!$('contextPane')) return;
   renderContextFileBrowser();
+  renderPairing();
   renderContextFigureTree();
   const summary = $('contextSelectionSummary');
   const detail = $('contextSelectionDetail');
@@ -1389,7 +1414,12 @@ function workspaceContextForChat() {
 
 function datasetSelectionForChat() {
   if (!state.datasetScan) return null;
+  const pending = pendingPairing();
   return {
+    pairing:pending && pending.bindings.length ? {
+      figure_type:pending.item.id, version_id:state.session.version_id, selected_paths:pending.paths, workflow_bindings:pending.bindings,
+      gene:datasetQuery(), resolution:selectedResolutionValue(),
+    } : null,
     dataset_path:state.datasetScan.path,
     source_paths:state.datasetScan.sourcePaths || [state.datasetScan.path],
     // Chat works from the persistent analysis scope in the right pane.  The
@@ -1559,13 +1589,11 @@ async function loadFigureTypes() {
       compartment_multi:'Multi-sample compartment comparison', tad_multi:'Multi-sample TAD comparison',
       loop_multi:'Multi-sample loop comparison', loop_integrated_multi:'Multi-sample integrated loop comparison',
       tracks_integrated:'Integrated Hi-C multi-omics view', tracks_mixed:'Track-only view',
-      compartment_diff_region:'Altered compartment regions', tad_diff_region:'Altered TAD regions',
-      loop_diff_region:'Altered loop regions'
     };
-    const workflowCategories = ['comparison','compartment','tad','loop','tracks','differential'];
+    const workflowCategories = ['comparison','compartment','tad','loop','tracks'];
     const workflowCategoryLabels = state.language === 'en'
-      ? {comparison:'Comparison',compartment:'Compartment',tad:'TAD',loop:'Loop',tracks:'Tracks',differential:'Altered-feature visualization'}
-      : {comparison:'样本对比',compartment:'Compartment',tad:'TAD',loop:'Loop',tracks:'基因组轨道',differential:'Altered-feature 可视化'};
+      ? {comparison:'Comparison',compartment:'Compartment',tad:'TAD',loop:'Loop',tracks:'Tracks'}
+      : {comparison:'样本对比',compartment:'Compartment',tad:'TAD',loop:'Loop',tracks:'基因组轨道'};
     for (const category of workflowCategories) {
       const items = state.figureTypes.filter(value => value.selection_mode === 'conversation' && value.category === category);
       if (!items.length) continue;
@@ -1684,10 +1712,7 @@ function openWorkflowConfigurator(item, displayLabel) {
   const globallySelected = new Set(contextSelectedDatasetPaths().map(datasetPathKey));
   const contract = item.input_contract || {};
   const roleRules = contract.roles || {};
-  const eventRoles = {loop_diff_region:['loops'], tad_diff_region:['insulation','boundaries']}[item.id];
-  const pairing = eventRoles && !datasetQuery()
-    ? {anchor_role:'hic', companion_roles:eventRoles, requires_confirmation:true}
-    : contract.pairing || null;
+  const pairing = contract.pairing || null;
   state.activeWorkflow = {item, displayLabel};
   const catalog = panel.closest('.workflow-catalog');
   catalog.open = true;
@@ -1701,7 +1726,7 @@ function openWorkflowConfigurator(item, displayLabel) {
   const all = document.createElement('button'); all.type = 'button'; all.textContent = t('selectAll');
   const clear = document.createElement('button'); clear.type = 'button'; clear.textContent = t('clearAll');
   controls.append(back, recommended, all, clear); header.append(title, controls); panel.appendChild(header);
-  if (['loop_integrated','loop_integrated_multi','loop_multi','loop_diff_region'].includes(item.id)) {
+  if (['loop_integrated','loop_integrated_multi','loop_multi'].includes(item.id)) {
     const omitted = files.filter(file => globallySelected.has(datasetPathKey(file.path))
       && ['gene_annotation','signal','intervals'].includes(file.role));
     if (omitted.length) {
@@ -1721,13 +1746,6 @@ function openWorkflowConfigurator(item, displayLabel) {
   const build = document.createElement('button'); build.type = 'button'; build.className = 'primary workflow-config-build'; panel.appendChild(build);
 
   if (pairing) {
-    if (eventRoles && !datasetQuery()) {
-      const help = document.createElement('small');
-      help.textContent = state.language === 'en'
-        ? 'Pair two samples to infer events. For a single shared result table, enter a manual region for a standard comparison.'
-        : '配对两组样本推断事件。只有一份共用结果表时，可手动输入区间查看普通对比图。';
-      list.append(help);
-    }
     const anchorRole = pairing.anchor_role || 'hic';
     const companionRoles = pairing.companion_roles || [];
     const anchors = candidates.filter(file => file.role === anchorRole);
@@ -1766,7 +1784,9 @@ function openWorkflowConfigurator(item, displayLabel) {
             used.add(datasetPathKey(current));
             continue;
           }
-          const suggestion = suggestedCompanion(entry.anchor, candidates.filter(file => file.role === role), used);
+          const available = candidates.filter(file => file.role === role);
+          const checked = available.filter(file => globallySelected.has(datasetPathKey(file.path)));
+          const suggestion = suggestedCompanion(entry.anchor, checked.length ? checked : available, used);
           entry.selectors[role].value = suggestion?.path || '';
           if (suggestion) used.add(datasetPathKey(suggestion.path));
         }
@@ -1774,7 +1794,8 @@ function openWorkflowConfigurator(item, displayLabel) {
     };
     const pairingData = () => {
       const selectedRows = rows.filter(entry => entry.checkbox.checked);
-      const paths = [];
+      const paths = candidates.filter(file => globallySelected.has(datasetPathKey(file.path))
+        && file.role !== anchorRole && !companionRoles.includes(file.role)).map(file => file.path);
       const bindings = [];
       const usedCompanions = new Set();
       let complete = selectedRows.length >= Number(anchorRule.min || 0) && (anchorRule.max == null || selectedRows.length <= Number(anchorRule.max));
@@ -1816,7 +1837,6 @@ function openWorkflowConfigurator(item, displayLabel) {
       status.classList.toggle('error', !ready);
       build.disabled = !ready;
       build.textContent = `${t('buildWorkflow')}「${displayLabel}」`;
-      if (usesRegionPicker(item)) build.textContent = state.language === 'en' ? 'Select blocks' : '选择差异区块';
     };
     const setAnchors = mode => {
       const maximum = anchorRule.max == null ? Number.POSITIVE_INFINITY : Number(anchorRule.max);
@@ -1917,171 +1937,102 @@ function openWorkflowConfigurator(item, displayLabel) {
     if (body) body.scrollTop = Math.max(0, catalog.offsetTop - 8);
   });
 }
-function usesRegionPicker(item) {
-  return ['compartment_diff_region','loop_diff_region','tad_diff_region'].includes(item?.id) && !datasetQuery();
+// Only the files shown in the pairing panel may be confirmed by a chat reply.
+// Changing the analysis scope, sample labels or reference invalidates the offer.
+function pairingScope() {
+  return JSON.stringify([contextSelectedDatasetPaths().sort(), fileOverridesPayload(), selectedReferenceBuild()]);
 }
 
-function chooseRegionBlocks(paths, bindings, figureType) {
-  const en = state.language === 'en';
-  const dialog = $('regionPicker');
-  const control = $('regionControl'), filter = $('regionFilter'), list = $('regionList');
-  const note = $('regionNote'), run = $('regionRun'), count = $('regionCount');
-  const names = bindings.map(row => row.sample);
-  control.replaceChildren(new Option(en ? 'Choose control' : '请选择对照组', ''));
-  names.forEach(name => control.add(new Option(name, name)));
-  control.disabled = names.length !== 2 || names[0] === names[1];
-  const loop = figureType === 'loop_diff_region', tad = figureType === 'tad_diff_region';
-  const title = loop ? 'Loop' : tad ? 'TAD' : 'Compartment';
-  const method = loop
-    ? (en ? 'Exact cis anchor pairs. Gain = treatment only, lost = control only. No significance test.' : '按同染色体双锚点坐标精确匹配。gain 仅处理组检出，lost 仅对照组检出，未做显著性检验。')
-    : tad ? (en ? 'Mutual nearest boundaries within 50 kb. Shift = moved, gain = treatment only, lost = control only.' : '50 kb 内互为最近的边界判为配对。shift 为位移，gain 仅处理组检出，lost 仅对照组检出。')
-    : (en ? 'E1 sign changes. Check that both tracks use the same orientation.' : '按 E1 符号变化推断，请确认两份 E1 的方向一致。');
-  note.textContent = control.disabled ? (en ? 'Confirm two distinct sample pairs.' : '请先确认两组不同的样本配对。')
-    : (en ? 'The other sample is the treatment. ' : '另一组为处理组。') + method;
-  $('regionTitle').textContent = en ? `Select ${title} events` : `选择 ${title} 差异事件`;
-  filter.placeholder = (en ? 'Chromosome, coordinate or ' : '筛选染色体、坐标或方向 ') + (loop || tad ? 'gain / lost' + (tad ? ' / shift' : '') : 'A_to_B / B_to_A');
-  const prev = $('regionPrev'), next = $('regionNext');
-  prev.textContent = en ? 'Previous' : '上一页';
-  next.textContent = en ? 'Next' : '下一页';
-  let offset = 0;
-  const pageSize = 100;
-  const limit = $('regionLimit'), byType = $('regionByType'), clear = $('regionClear');
-  $('regionLimitLabel').textContent = en ? 'Per type' : '每类最多';
-  limit.value = 5;
-  byType.textContent = en ? 'Select by type' : '按类型选择';
-  clear.textContent = en ? 'Clear all' : '清空选择';
-  clear.onclick = () => { selected.clear(); show(); };
-  filter.value = '';
-  dialog.oncancel = event => { if (list.disabled) event.preventDefault(); };
-  const active = Symbol();
-  dialog.regionRequest = active;
-  const selected = new Set();
-  let blocks = [], body, revision = 0;
-  const update = () => {
-    clear.disabled = run.disabled = !selected.size;
-    run.textContent = en ? `Generate ${selected.size} figures` : `生成 ${selected.size} 张图`;
-  };
-  const show = () => {
-    const query = filter.value.trim().toLowerCase().replaceAll(',', '').replaceAll('–', '-');
-    const bounds = query.includes('-') ? parseRegionInput(query) : null;
-    const matches = blocks.filter(row => bounds
-      ? row.chrom.toLowerCase() === bounds.chrom && row.start < bounds.end && row.end > bounds.start
-      : row.id.toLowerCase().includes(query));
-    byType.disabled = !matches.length;
-    byType.onclick = () => {
-      if (!limit.reportValidity() || !limit.value) return;
-      const counts = new Map();
-      selected.clear();
-      for (const row of matches) {
-        const n = counts.get(row.kind) || 0;
-        if (n < Number(limit.value)) selected.add(row.id);
-        counts.set(row.kind, n+1);
-      }
-      offset = 0;
-      show();
-    };
-    const range = matches.length ? `${offset+1}–${Math.min(offset+pageSize,matches.length)}` : '0';
-    count.textContent = en ? `${range} of ${matches.length} matches · ${blocks.length} events total` : `第 ${range} 条，匹配 ${matches.length} 条，共 ${blocks.length} 个事件`;
-    prev.disabled = offset === 0;
-    next.disabled = offset + pageSize >= matches.length;
-    list.replaceChildren();
-    list.scrollTop = 0;
-    for (const row of matches.slice(offset, offset+pageSize)) {
-      const label = document.createElement('label'), box = document.createElement('input');
-      box.type = 'checkbox'; box.checked = selected.has(row.id);
-      box.onchange = () => {
-        if (box.checked) selected.add(row.id); else selected.delete(row.id);
-        update();
-      };
-      const coords = row.anchors ? row.id.split(':')[1] : row.kind === 'shift'
-        ? `${row.control_start} → ${row.treatment_start}` : `${row.start.toLocaleString()}–${row.end.toLocaleString()}`;
-      label.append(box, `${row.kind} · ${row.chrom}:${coords}` + (row.bins ? ` · ${row.bins} bins` : ''));
-      label.title = `${row.chrom}:${row.view_start}–${row.view_end}`;
-      list.append(label);
+function pendingPairing() {
+  const pending = state.pendingPairing;
+  if (pending && pending.scope !== pairingScope()) state.pendingPairing = null;
+  return state.pendingPairing;
+}
+
+function confirmedBindings(item, paths) {
+  const spec = state.session?.spec;
+  if (!item?.input_contract?.pairing || item.id !== spec?.figure_type) return [];
+  const bindings = spec.metadata?.workflow_bindings || [];
+  const roles = [item.input_contract.pairing.anchor_role, ...item.input_contract.pairing.companion_roles];
+  const paired = bindings.flatMap(row => [row.anchor_path, ...Object.values(row.companions)]);
+  const files = paths.map(datasetFileByPath).filter(file => file && roles.includes(file.role));
+  if (!paired.length || paired.length !== files.length || !files.every(file => paired.includes(file.path))) return [];
+  for (const binding of bindings) {
+    for (const path of [binding.anchor_path, ...Object.values(binding.companions)]) {
+      const override = state.fileOverrides[path]?.sample;
+      if (override && override !== binding.sample) return [];
     }
-    update();
-  };
-  filter.oninput = () => { offset = 0; show(); };
-  prev.onclick = () => { offset -= pageSize; show(); };
-  next.onclick = () => { offset += pageSize; show(); };
-  control.onchange = async () => {
-    const id = ++revision;
-    offset = 0; selected.clear(); blocks = []; show();
-    if (!control.value) { note.textContent = ''; return; }
-    const treatment = names.find(name => name !== control.value);
-    body = {session_id:'region_preview', figure_type:figureType, resolution:loop ? selectedResolutionValue() : null,
-      path:state.datasetScan.path, source_paths:paths, selected_paths:paths,
-      workflow_bindings:bindings, pairings_confirmed:true, file_overrides:fileOverridesPayload(),
-      reference_build:selectedReferenceBuild(), control:control.value, treatment};
-    note.textContent = en ? 'Comparing samples…' : '正在比较两组数据…';
-    try {
-      const data = await api('/api/differential-regions', {method:'POST',body:JSON.stringify(body)});
-      if (dialog.regionRequest !== active || id !== revision || !dialog.open) return;
-      blocks = data.blocks;
-      const view = !isDraftSession() && state.session?.spec?.viewport;
-      if (view) {
-        const mid = (view.start + view.end)/2;
-        const distance = row => row.chrom === view.chrom ? Math.abs((row.start+row.end)/2-mid) : Infinity;
-        blocks.sort((a,b) => distance(a) - distance(b));
-      }
-      note.textContent = `${body.control} → ${treatment} · ${data.resolution/1000} kb · ` +
-        (blocks.length ? method : (en ? 'No matching events. Check the input tables or choose a manual region.' : '未找到符合条件的差异事件，请检查输入表，或手动指定区间查看普通对比图。'));
-      show();
-    } catch(error) { if (dialog.regionRequest === active && id === revision) note.textContent = error.message; }
-  };
-  run.onclick = async () => {
-    if (run.disabled) return;
-    const close = dialog.querySelector('[data-dialog-close]');
-    $('regionBatch').disabled = prev.disabled = next.disabled = close.disabled = run.disabled = control.disabled = filter.disabled = list.disabled = true;
-    run.textContent = en ? 'Submitting…' : '正在提交…';
-    try {
-      const data = await api('/api/differential-regions', {method:'POST',body:JSON.stringify({...body,blocks:[...selected]})});
-      dialog.close();
-      $('figureTypeDialog').close();
-      state.sessionId = data.first.session_id;
-      updateSession(data.first);
-      switchSidebar('chat');
-      const view = data.first.spec.viewport;
-      const scope = `${view.chrom}:${view.start.toLocaleString()}–${view.end.toLocaleString()}`;
-      const summary = en ? `${data.items.length} selected from ${blocks.length} events. First preview ${scope}.`
-        : `共检测到 ${blocks.length} 个差异事件，选中 ${data.items.length} 个，生成 ${data.items.length} 张图。首张预览范围为 ${scope}。`;
-      addMessage('assistant', `${title} · ${body.control} → ${body.treatment} · ${summary}`);
-      const message = $('messages').lastElementChild;
-      watchJob(data.items[0].job);
-      void showRegionDownloads(data.items, message, en);
-    } catch(error) { note.textContent = error.message; }
-    finally { $('regionBatch').disabled = close.disabled = control.disabled = filter.disabled = list.disabled = false; show(); }
-  };
-  show();
-  dialog.showModal();
+  }
+  return bindings;
 }
 
-async function showRegionDownloads(items, message, en) {
-  const lines = items.map(({block}) => {
-    const line = document.createElement('p');
-    line.textContent = block + (en ? ' · Queued' : ' · 排队中');
-    message.append(line);
-    return line;
-  });
-  for (const [index, {block, job}] of items.entries()) {
-    const line = lines[index];
-    try {
-      let current = await api('/api/jobs/' + job.job_id);
-      while (['queued','running','cancelling'].includes(current.status)) {
-        if (current.status === 'running') line.textContent = block + ' · ' + renderStageText(current.stage) + ' ' + current.progress + '%';
-        await new Promise(resolve => setTimeout(resolve, 1200));
-        current = await api('/api/jobs/' + job.job_id);
-      }
-      line.textContent = block + ' ';
-      if (current.status !== 'succeeded') line.append(current.error || (en ? 'Cancelled' : '已取消'));
-      for (const url of current.artifact_urls || []) {
-        const a = document.createElement('a');
-        a.href = url; a.download = ''; a.textContent = url.split('.').pop().toUpperCase();
-        line.append(a, ' ');
-      }
-    } catch(error) { line.append(error.message); }
+function offerPairing(item, paths, focus=true) {
+  const pairing = item.input_contract.pairing;
+  const roles = [pairing.anchor_role, ...pairing.companion_roles];
+  const files = paths.map(datasetFileByPath).filter(Boolean);
+  const anchors = files.filter(file => file.role === pairing.anchor_role);
+  const selected = contextSelectedDatasetPaths().map(datasetFileByPath).filter(file => file && roles.includes(file.role));
+  const bindings = [];
+  const used = new Set();
+  // Never truncate a larger selection to the first sample or choose between tied files.
+  let complete = anchors.length > 0 && selected.every(file => paths.includes(file.path));
+  for (const anchor of anchors) {
+    const companions = {};
+    for (const role of pairing.companion_roles) {
+      const candidate = suggestedCompanion(anchor, files.filter(file => file.role === role));
+      if (!candidate || used.has(candidate.path)) { complete = false; break; }
+      used.add(candidate.path);
+      companions[role] = candidate.path;
+    }
+    bindings.push({sample:anchor.sample || anchor.auto_sample || anchor.name.replace(/\.[^.]+$/, ''),
+      anchor_role:pairing.anchor_role, anchor_path:anchor.path, companions});
+  }
+  state.pendingPairing = {item, paths, bindings:complete ? bindings : [], scope:pairingScope()};
+  renderPairing();
+  if (focus) {
+    closeDialog('figureTypeDialog');
+    closeDialog('dataDialog');
+    $('pairingPanel').scrollIntoView({block:'nearest'});
+    (complete ? $('confirmPairing') : $('editPairing')).focus({preventScroll:true});
   }
 }
+
+function renderPairing() {
+  const pending = pendingPairing();
+  const panel = $('pairingPanel');
+  panel.hidden = !pending;
+  if (!pending) return;
+  const en = state.language === 'en';
+  const {item, bindings} = pending;
+  $('pairingTitle').textContent = contextFigureLabel(item);
+  $('pairingList').replaceChildren(...bindings.map(row => {
+    const line = document.createElement('li');
+    line.textContent = [row.anchor_path, ...Object.values(row.companions)]
+      .map(path => datasetFileByPath(path).name).join(' → ');
+    return line;
+  }));
+  $('pairingHint').textContent = bindings.length
+    ? (en ? 'Check these files, then click below or reply “confirm pairing”.' : '请核对文件。也可以在聊天中回复“确认配对”。')
+    : (en ? 'Select the exact file for each sample.' : '无法唯一匹配，请手动选择各样本对应的文件。');
+  $('confirmPairing').textContent = en ? 'Confirm and plot' : '确认配对并生成';
+  $('confirmPairing').hidden = !bindings.length;
+  $('confirmPairing').disabled = state.datasetActionInFlight || Boolean(state.activeJob);
+  $('editPairing').textContent = en ? 'Edit pairings' : '调整配对';
+}
+
+$('confirmPairing').addEventListener('click', () => {
+  const pending = pendingPairing();
+  if (!pending?.bindings.length) return renderPairing();
+  const {item, paths, bindings} = pending;
+  return startWorkflow(item, contextFigureLabel(item), paths, bindings, true);
+});
+
+$('editPairing').addEventListener('click', () => {
+  const item = pendingPairing()?.item;
+  if (!item) return renderPairing();
+  openDialog('figureTypeDialog');
+  openWorkflowConfigurator(item, contextFigureLabel(item));
+});
 
 function workflowPreparationDetail(paths) {
   const files = state.datasetScan?.scan?.files;
@@ -2115,12 +2066,10 @@ async function startWorkflow(item, displayLabel, workflowPaths=selectedDatasetPa
     addMessage('assistant', message, 'ui:workflow');
     return;
   }
-  if (usesRegionPicker(item)) {
-    if (!pairingsConfirmed) {
-      openDialog('figureTypeDialog');
-      openWorkflowConfigurator(item, displayLabel);
-    } else chooseRegionBlocks(workflowPaths, workflowBindings, item.id);
-    return;
+  if (item.input_contract?.pairing?.requires_confirmation && !pairingsConfirmed) {
+    workflowBindings = confirmedBindings(item, workflowPaths);
+    if (!workflowBindings.length) return offerPairing(item, workflowPaths);
+    pairingsConfirmed = true;
   }
   const selectedHicCount = state.datasetScan?.scan?.files
     ? state.datasetScan.scan.files.filter(file => file.usable && file.role === 'hic' && workflowPaths.map(datasetPathKey).includes(datasetPathKey(file.path))).length
@@ -2295,11 +2244,9 @@ async function loadLayoutControls(sessionId, versionId) {
       window_size: ['TAD 窗口', 'TAD window'],
       boundary_cmap: ['边界色图', 'Boundary palette'],
       boundary_alpha: ['边界不透明度', 'Boundary opacity'],
-      line_color: ['绝缘曲线颜色', 'Insulation line'],
-      boundary_color: ['边界标记颜色', 'Boundary markers'],
     };
     const tadPrefix = data.figure_type === 'tad_insulation' ? 'style.' :
-      ['tad_multi', 'tad_diff_region'].includes(data.figure_type) ? 'workflow_options.' : null;
+      data.figure_type === 'tad_multi' ? 'workflow_options.' : null;
     for (const param of data.parameters) {
       if (!tadPrefix || param.read_only || !param.parameter.startsWith(tadPrefix)) continue;
       const key = param.parameter.slice(tadPrefix.length);
@@ -2445,7 +2392,7 @@ async function loadLayoutControls(sessionId, versionId) {
     sync();
     actions.append(apply, reset);
     container.append(actions);
-    $('loopPreset').hidden = !['loop_multi','loop_diff_region','loop_integrated','loop_integrated_multi'].includes(data.figure_type);
+    $('loopPreset').hidden = !['loop_multi','loop_integrated','loop_integrated_multi'].includes(data.figure_type);
     const layers = (state.session.spec.panels || []).flatMap(panel => panel.layers || []);
     const yTargets = new Set(data.parameters.filter(item => item.parameter === 'style.y_scale_group').map(item => item.target_id));
     $('comparisonPreset').hidden = !(shared && layers.filter(layer => layer.kind === 'hic' && layer.visible !== false).length >= 2) && layers.filter(layer => yTargets.has(layer.id) && layer.visible !== false).length < 2;
@@ -2671,6 +2618,40 @@ function reportAxisRanges(ranges) {
   }).filter(Boolean);
   if (lines.length) addMessage('assistant', (state.language === 'en' ? 'Rendered Y-axis ranges' : '图中 Y 轴范围') + '\n' + lines.join('\n'), 'ui:axis-ranges');
 }
+function displayArtifacts(current, urls, url=null) {
+  const png = urls.find(path => path.endsWith('.png'));
+  const svg = urls.find(path => path.endsWith('.svg'));
+  const pdf = urls.find(path => path.endsWith('.pdf'));
+  const preview = png || svg;
+  url = url || preview;
+  if (preview) $('figureImage').src = url;
+  else $('figureImage').removeAttribute('src');
+  $('figureImage').dataset.previewFormat = png ? 'png' : svg ? 'svg' : 'pdf';
+  state.previewSessionId = current.session_id;
+  state.previewVersionId = current.version_id;
+  state.previewSpecHash = current.spec_hash;
+  $('figureImage').hidden = !preview;
+  $('figurePreviewFrame').hidden = !preview;
+  $('figureZoomControl').hidden = !preview;
+  $('emptyState').hidden = true;
+  $('pdfOnlyLink')?.remove();
+  if (!preview) {
+    const link = document.createElement('a');
+    link.id = 'pdfOnlyLink';
+    link.href = pdf;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = (state.language === 'en' ? 'Open exported PDF' : '打开已导出的 PDF') + ' · ' + current.version_id;
+    $('emptyState').after(link);
+  }
+  $('canvas').classList.toggle('empty', !preview);
+  $('previewQuality').textContent = preview ? `${t(png ? 'rasterPreview' : 'vectorPreview')} · ${current.version_id}` : '';
+  $('previewQuality').hidden = !preview;
+  if (svg) { $('svgDownload').href=svg; $('svgDownload').classList.remove('disabled'); }
+  if (png) { $('pngDownload').href=png; $('pngDownload').classList.remove('disabled'); }
+  if (pdf) { $('pdfDownload').href=pdf; $('pdfDownload').classList.remove('disabled'); }
+}
+
 async function watchJob(job, showAxisRanges = false) {
   if (!job) return;
   const previousPreviewVisible = !$('figureImage').hidden && Boolean($('figureImage').getAttribute('src'));
@@ -2716,10 +2697,9 @@ async function watchJob(job, showAxisRanges = false) {
             : '检测到标签或色条文字超出画布。请增大边距、减小字号或缩短标签。';
           addMessage('assistant', $('marginNotice').textContent, 'render:layout-warning');
         }
-        const png = current.artifact_urls.find(path => path.endsWith('.png'));
-        const svg = current.artifact_urls.find(path => path.endsWith('.svg'));
+        const preview = current.artifact_urls.find(path => path.endsWith('.png'))
+          || current.artifact_urls.find(path => path.endsWith('.svg'));
         const pdf = current.artifact_urls.find(path => path.endsWith('.pdf'));
-        const preview = png || svg;
         if (!preview && !pdf) throw new Error(state.language === 'en' ? 'The renderer returned no figure artifact.' : '绘图引擎没有返回图形产物。');
         const url = `${preview || pdf}?t=${Date.now()}`;
         if (preview) {
@@ -2737,32 +2717,7 @@ async function watchJob(job, showAxisRanges = false) {
           updateDatasetSelectionSummary(false);
           return;
         }
-        if (preview) $('figureImage').src = url;
-        else $('figureImage').removeAttribute('src');
-        $('figureImage').dataset.previewFormat = png ? 'png' : svg ? 'svg' : 'pdf';
-        state.previewSessionId = current.session_id;
-        state.previewVersionId = current.version_id;
-        state.previewSpecHash = current.spec_hash;
-        $('figureImage').hidden = !preview;
-        $('figurePreviewFrame').hidden = !preview;
-        $('figureZoomControl').hidden = !preview;
-        $('emptyState').hidden = true;
-        $('pdfOnlyLink')?.remove();
-        if (!preview) {
-          const link = document.createElement('a');
-          link.id = 'pdfOnlyLink';
-          link.href = pdf;
-          link.target = '_blank';
-          link.rel = 'noopener';
-          link.textContent = (state.language === 'en' ? 'Open exported PDF' : '打开已导出的 PDF') + ' · ' + current.version_id;
-          $('emptyState').after(link);
-        }
-        $('canvas').classList.toggle('empty', !preview);
-        $('previewQuality').textContent = preview ? `${t(png ? 'rasterPreview' : 'vectorPreview')} · ${current.version_id}` : '';
-        $('previewQuality').hidden = !preview;
-        if (svg) { $('svgDownload').href=svg; $('svgDownload').classList.remove('disabled'); }
-        if (png) { $('pngDownload').href=png; $('pngDownload').classList.remove('disabled'); }
-        if (pdf) { $('pdfDownload').href=pdf; $('pdfDownload').classList.remove('disabled'); }
+        displayArtifacts(current, current.artifact_urls, url);
         if (showAxisRanges) reportAxisRanges(current.axis_ranges);
         setStatus(t('completed'), 'success');
         $('canvas').classList.remove('just-completed'); void $('canvas').offsetWidth; $('canvas').classList.add('just-completed');
@@ -3610,6 +3565,7 @@ function updateDatasetSelectionSummary(schedulePreview=true) {
   const selectionMismatch = Boolean(rule && !validHicCount);
   const regionError = datasetRegionError();
   const actionBusy = state.datasetActionInFlight || Boolean(state.activeJob);
+  renderPairing();
   // A track selection must never prevent the selected Hi-C figure from being
   // built. Unsupported tracks remain available for an integrated workflow.
   const canBuildFigure = selectedHics.length > 0 && validHicCount && figureReady && !regionError;
@@ -4016,12 +3972,10 @@ $('buildDataset').addEventListener('click', async () => {
   const selected = state.datasetScan;
   if (!selected) return;
   const figureItem = currentFigureTypeItem();
-  if (usesRegionPicker(figureItem)) {
-    openDialog('figureTypeDialog');
-    openWorkflowConfigurator(figureItem, figureItem.label);
-    return;
-  }
   applyContextSelectionToFigure(figureItem);
+  if (figureItem?.input_contract?.pairing?.requires_confirmation) {
+    return startWorkflow(figureItem, contextFigureLabel(figureItem));
+  }
   if (!requireValidDatasetRegion()) return;
   if (!beginDatasetAction()) return;
   try {
@@ -4098,6 +4052,8 @@ $('chatForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const message = $('chatInput').value.trim();
   if (!message) return;
+  const pairingReply = pendingPairing() && isPairingReply(message);
+  if (pairingReply && (!requireValidDatasetRegion() || !beginDatasetAction())) return;
   try {
     await ensureChatSession();
     $('chatInput').value=''; addMessage('user',message);
@@ -4110,21 +4066,14 @@ $('chatForm').addEventListener('submit', async (event) => {
       else { addMessage('assistant',state.language === 'en' ? 'Change cancelled.' : '已取消修改。'); return; }
     }
     addMessage('assistant',payload.intent.reply,payload.intent.planner); updateSession(payload);
-    const eventType = payload.intent.patch?.select_events;
-    if (eventType) {
-      const item = state.figureTypes.find(value => value.id === eventType);
-      if (item && state.datasetScan) {
-        $('datasetRegionMode').value = 'auto';
-        updateDatasetRegionControl();
-        openDialog('figureTypeDialog');
-        openWorkflowConfigurator(item, contextFigureLabel(item));
-      } else openDataManagementDialog();
-      return;
-    }
     const axisEdit = payload.intent.patch?.operations?.some(op => op.field === 'style.y_scale_group');
     watchJob(payload.job, axisEdit || /y\s*[- ]?(轴|axis)|纵轴/i.test(message));
   } catch(error) { addMessage('assistant',error.message, 'system:chat'); }
+  finally { if (pairingReply) finishDatasetAction(); }
 });
+function isPairingReply(message) {
+  return /^(?:已经配对|已配对|确认配对|确认该配对|配对正确|配对无误|确认样本配对|按建议配对|confirm pairings?|already paired|pairings? confirmed)[。！.! ]*$/i.test(message);
+}
 $('chatInput').addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
@@ -4237,11 +4186,7 @@ $('referenceBuild').addEventListener('change', () => {
 $('applyFigureType').addEventListener('click', async () => {
   const figureType = $('figureTypeSelect').value;
   const item = state.figureTypes.find(value => value.id === figureType);
-  if (state.datasetScan && usesRegionPicker(item)) {
-    openWorkflowConfigurator(item, item.label);
-    return;
-  }
-  if (state.sessionId && !isDraftSession() && state.datasetScan && item) {
+  if (state.datasetScan && item && (item.input_contract?.pairing?.requires_confirmation || (state.sessionId && !isDraftSession()))) {
     const contextPaths = contextSelectedDatasetPaths();
     const workflowPaths = projectedDatasetPathsForFigure(item, contextPaths, contextPaths);
     await startWorkflow(item, item.label, workflowPaths);

@@ -51,6 +51,7 @@ from .dataset import (
 )
 from .figure_spec import FigureSpecValidator
 from .figure_types import (
+    ARCHIVED_REGION_TYPES,
     DIRECT_FIGURE_TYPE_IDS,
     FIGURE_TYPE_BY_ID,
     READY_FIGURE_TYPE_IDS,
@@ -143,6 +144,17 @@ class WorkflowBody(BaseModel):
     render: bool = True
 
 
+class ChatPairing(BaseModel):
+    """The exact pairing displayed in the analysis pane for this revision."""
+
+    figure_type: str
+    version_id: str
+    selected_paths: list[str] = Field(min_length=1, max_length=200)
+    workflow_bindings: list[Dict[str, Any]] = Field(min_length=1, max_length=200)
+    gene: Optional[str] = Field(default=None, max_length=160)
+    resolution: Optional[int] = Field(default=None, gt=0)
+
+
 class ChatDatasetSelection(BaseModel):
     """Browser-selected files used for chat workflow binding.
 
@@ -156,6 +168,7 @@ class ChatDatasetSelection(BaseModel):
     selected_paths: list[str] = Field(default_factory=list, max_length=200)
     reference_build: str = Field(default="hg38", max_length=80)
     file_overrides: Dict[str, Dict[str, str]] = Field(default_factory=dict)
+    pairing: Optional[ChatPairing] = None
 
 
 class ChatBody(BaseModel):
@@ -199,10 +212,13 @@ class DatasetSessionBody(DatasetScanBody):
     preview_only: bool = False
 
 
-class RegionSelection(DatasetSessionBody):
-    control: str
-    treatment: str
-    blocks: list[str] = Field(default_factory=list)
+def _archived_region_reply(figure_type, language="zh-CN"):
+    alternative = ARCHIVED_REGION_TYPES[figure_type]
+    if language == "en":
+        return (f"Differential region plots are temporarily unavailable. "
+                f"Use {alternative} for a standard comparison without differential event calls.")
+    return (f"差异区域图暂未开放。可用“{FIGURE_TYPE_BY_ID[alternative]['label']}”查看普通多样本对比，"
+            "该图不会判定差异事件。")
 
 
 def _unrendered_track_notice(spec):
@@ -397,6 +413,9 @@ class WorkspaceService:
         self.pending_actions.pop(session.session_id, None)
 
     def submit_render(self, session: FigureSession, *, layout_edit: bool = False):
+        figure_type = session.current_spec.get("figure_type")
+        if figure_type in ARCHIVED_REGION_TYPES:
+            raise HTTPException(410, _archived_region_reply(figure_type))
         self._restore_session_data_roots(session)
         return self.jobs.submit(session.session_id, session.current.version_id, session.current_spec, layout_edit=layout_edit)
 
@@ -515,8 +534,8 @@ class WorkspaceService:
             if not result.get("success"):
                 return RenderOutcome(False, [], str(result.get("error") or "绘图失败。"))
 
-            if (spec.get("figure_type") == "tad_insulation"
-                    and result.get("entrypoint") != FIGURE_TYPE_BY_ID["tad_insulation"]["entrypoint"]):
+            if (spec.get("figure_type") in {"tad_insulation", "tad_multi"}
+                    and result.get("entrypoint") != FIGURE_TYPE_BY_ID[spec["figure_type"]]["entrypoint"]):
                 return RenderOutcome(False, [], "TAD insulation renderer mismatch. No files were published.")
             staged_artifacts = [Path(path).resolve() for path in result.get("artifacts", [])]
             staging_root = staging_dir.resolve()
@@ -649,7 +668,17 @@ class WorkspaceService:
         elif supports_integrated_tracks(spec.get("figure_type")):
             for key in ("unrendered_track_count", "unrendered_track_labels", "track_renderer_note"):
                 spec.get("metadata", {}).pop(key, None)
+        archive = {}
+        if spec.get("figure_type") in ARCHIVED_REGION_TYPES:
+            directory = self.artifact_root / session.session_id / session.current.version_id
+            archive["archived_artifact_urls"] = []
+            if not self.render_evidence(session)["manifest_mismatch"]:
+                archive["archived_artifact_urls"] = [
+                    self.artifact_url(str(path)) for path in directory.rglob("*")
+                    if path.suffix.lower() in {".png", ".svg", ".pdf"} and path.is_file() and path.stat().st_size
+                ]
         return {
+            **archive,
             "session_id": session.session_id,
             "version_id": session.current.version_id,
             "spec_hash": spec_digest(session.current.spec),
@@ -1065,6 +1094,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
 
     @app.post("/api/sessions/from-dataset")
     async def create_from_dataset(body: DatasetSessionBody):
+        if body.figure_type in ARCHIVED_REGION_TYPES:
+            raise HTTPException(410, _archived_region_reply(body.figure_type))
         try:
             scan = await run_in_threadpool(
                 service.scan_dataset_sources,
@@ -1124,7 +1155,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 body.pairings_confirmed,
             )
             workflow_resolution = body.resolution
-            if body.figure_type in {"compartment_multi", "compartment_diff_region"}:
+            if body.figure_type == "compartment_multi":
                 e1_files = [file for file in selected_scan.files if file.usable and file.role == "compartment"]
                 grids = {_feature_grid_resolution(file.path, service.inspector) for file in e1_files}
                 if None in grids or len(grids) != 1:
@@ -1165,7 +1196,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 )
             if normalized_bindings:
                 spec.setdefault("metadata", {})["workflow_bindings"] = normalized_bindings
-            if requires_hic and not body.gene and not isinstance(body, RegionSelection):
+            if requires_hic and not body.gene:
                 _auto_default_viewport(spec, body.figure_type, service.inspector)
             selected_track_count = sum(
                 item.usable and item.role in {"signal", "intervals", "gene_annotation"}
@@ -1229,70 +1260,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
 
     @app.post("/api/differential-regions")
     @app.post("/api/compartment-regions")
-    async def compartment_regions(body: RegionSelection):
-        from .regions import boundary_events, compartment_blocks, loop_events, region_spec
-
-        modes = {
-            "compartment_diff_region": ("compartment", compartment_blocks),
-            "loop_diff_region": ("loops", loop_events),
-            "tad_diff_region": ("boundaries", boundary_events),
-        }
-        if body.figure_type not in modes or body.control == body.treatment:
-            raise HTTPException(422, "Choose distinct control and treatment samples.")
-        preview = await create_from_dataset(body.model_copy(update={"preview_only": True, "render": False, "gene": None}))
-        spec = preview["spec"]
-        pairs = spec["metadata"].get("workflow_bindings", [])
-        samples = {item["sample"]: item for item in pairs}
-        if len(pairs) != 2 or set(samples) != {body.control, body.treatment}:
-            raise HTTPException(422, "Confirm two distinct Hi-C samples and their result files.")
-        ordered = [samples[body.control], samples[body.treatment]]
-        role, detect = modes[body.figure_type]
-        grid = spec["analysis"]["resolution"]
-        if role == "boundaries":
-            grids = {companion_resolution(pair["companions"]["insulation"],
-                     service.inspector.inspect(pair["companions"]["insulation"]).metadata) for pair in ordered}
-            if len(grids) != 1 or None in grids:
-                raise HTTPException(422, "Select matching insulation resolutions.")
-            grid = spec["analysis"]["resolution"] = grids.pop()
-
-        def scan_blocks():
-            sizes = []
-            for pair in ordered:
-                info = service.inspector.inspect(pair["anchor_path"])
-                if grid not in info.metadata.get("resolutions", []):
-                    raise ValueError("The requested resolution is unavailable in the selected Hi-C samples.")
-                sizes.append(info.metadata["chromsizes"])
-            common = {key: value for key, value in sizes[0].items() if sizes[1].get(key) == value}
-            paths = [service.inspector.resolve_path(pair["companions"][role]) for pair in ordered]
-            if not common:
-                raise ValueError("The samples have no matching chromosome sizes.")
-            events = detect(*paths, grid, common)
-            if role == "boundaries" and events:
-                from .insulation_windows import require_insulation_window
-                require_insulation_window(
-                    (service.inspector.resolve_path(pair["companions"]["insulation"]) for pair in ordered),
-                    events[0]["window"],
-                )
-            return events
-
-        try:
-            blocks = await run_in_threadpool(scan_blocks)
-        except (ValueError, OSError, TypeError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-        if not body.blocks:
-            return {"blocks": blocks, "resolution": grid}
-        lookup = {block["id"]: block for block in blocks}
-        if len(set(body.blocks)) != len(body.blocks) or not set(body.blocks).issubset(lookup):
-            raise HTTPException(422, "Block selection changed. Refresh the list.")
-        sessions = []
-        for index, key in enumerate(body.blocks):
-            name = "region_" + uuid.uuid4().hex
-            child = region_spec(spec, lookup[key], body.control, body.treatment, name)
-            session = service.create(name, child)
-            sessions.append(session)
-        items = [{"block": key, "job": service.submit_render(session).to_dict()}
-                 for key, session in zip(body.blocks, sessions)]
-        return {"items": items, "first": service.session_payload(sessions[0])}
+    async def archived_regions():
+        raise HTTPException(410, "差异区域图暂未开放。可以使用普通多样本对比查看所选区域。")
 
     @app.post("/api/sessions/{session_id}/overlays")
     async def add_overlays(session_id: str, body: OverlaySelection):
@@ -1580,6 +1549,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         """Run an explicitly selected catalogue workflow without exposing an
         implementation prompt in the conversation UI."""
         session = _session_or_404(service, session_id)
+        if body.figure_type in ARCHIVED_REGION_TYPES:
+            raise HTTPException(410, _archived_region_reply(body.figure_type))
         item = FIGURE_TYPE_BY_ID.get(body.figure_type)
         if item is None or not item.get("ready"):
             raise HTTPException(422, "该 CFIZZ 工作流未登记或当前不可执行。")
@@ -1608,7 +1579,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     body.pairings_confirmed,
                 )
                 selected_resolution = body.resolution
-                if body.figure_type in {"compartment_multi", "compartment_diff_region"}:
+                if body.figure_type == "compartment_multi":
                     grids = {
                         _feature_grid_resolution(file.path, service.inspector)
                         for file in selected_scan.files if file.usable and file.role == "compartment"
@@ -1671,7 +1642,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         if resolved.action != "patch" or not resolved.patch:
             raise HTTPException(422, resolved.reply)
         try:
-            if body.figure_type in {"tad_multi", "tad_diff_region"} and "window_size" in body.options:
+            if body.figure_type == "tad_multi" and "window_size" in body.options:
                 window_spec = working_session.current_spec
                 window_spec["figure_type"] = body.figure_type
                 window_spec["workflow_source_ids"] = workflow_source_ids
@@ -1696,9 +1667,44 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         job = service.submit_render(session).to_dict() if body.render else None
         return {**service.session_payload(session), "revision": revision.to_dict(), "intent": resolved.to_dict(), "job": job}
 
+    async def confirm_chat_pairing(session: FigureSession, body: ChatBody):
+        selection = body.dataset_selection
+        pairing = selection.pairing if selection else None
+        english = body.language == "en"
+        if not pairing:
+            reply = ("No pairing is awaiting confirmation. Choose a figure on the right to review its inputs."
+                     if english else "当前没有待确认的配对。请在右侧选择图形，核对配对文件后再确认。")
+            service.remember_dialogue(session.session_id, body.message, reply)
+            return {**service.session_payload(session), "job": None,
+                    "intent": IntentResult("clarify", reply, planner="chat:pairing").to_dict()}
+
+        item = FIGURE_TYPE_BY_ID.get(pairing.figure_type)
+        if not item or not (item["input_contract"].get("pairing") or {}).get("requires_confirmation"):
+            raise HTTPException(422, "该图形没有待确认的样本配对。")
+        if (pairing.version_id != session.current.version_id
+                or not set(pairing.selected_paths).issubset(selection.selected_paths)
+                or not (selection.source_paths or selection.dataset_path)):
+            raise HTTPException(409, "文件或图形版本已更改，请在右侧重新核对配对。")
+        # Reuse the same scan, role and companion checks as the confirmation button.
+        result = await run_workflow(session.session_id, WorkflowBody(
+            **selection.model_dump(exclude={"pairing", "selected_paths"}),
+            **pairing.model_dump(exclude={"version_id"}), pairings_confirmed=True, render=body.render,
+        ))
+        pairs = result["spec"]["metadata"]["workflow_bindings"]
+        names = "; ".join(f"{Path(row['anchor_path']).name} → "
+                          + ", ".join(Path(path).name for path in row["companions"].values()) for row in pairs)
+        reply = (f"Confirmed sample pairings: {names}." if english else f"已确认样本配对：{names}。")
+        if result["job"]:
+            reply += " Rendering started." if english else f"正在生成“{item['label']}”。"
+        result["intent"].update(reply=reply, planner="chat:pairing")
+        service.remember_dialogue(session.session_id, body.message, reply)
+        return result
+
     @app.post("/api/sessions/{session_id}/chat")
     async def chat(session_id: str, body: ChatBody):
         session = _session_or_404(service, session_id)
+        if _pairing_confirmation_text(body.message):
+            return await confirm_chat_pairing(session, body)
         history = service.dialogue_history.get(session_id, [])
         confirmed_resolution = _confirmed_resolution(body.message)
         confirmation = _confirmation_text(body.message)
@@ -1710,10 +1716,13 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
             r"(?:换个位置看看|换个位置|换个区块|换个区域|another region|another event)[。！! ]*",
             body.message.strip(), re.I,
         )
-        if change_region and current_type in {"compartment_diff_region", "loop_diff_region", "tad_diff_region"}:
-            # A new differential region must be paired with its own event.
-            intent = _chat_workflow_confirmation(service, session, {"figure_type": current_type}, body.language)
-        elif change_region and current_type == "tad_multi":
+        requested_type = current_type if change_region else _chat_workflow_type(body.message)
+        if requested_type in ARCHIVED_REGION_TYPES:
+            reply = _archived_region_reply(requested_type, body.language)
+            service.remember_dialogue(session_id, body.message, reply)
+            return {**service.session_payload(session), "job": None,
+                    "intent": IntentResult("clarify", reply, planner="chat:archived-region").to_dict()}
+        if change_region and current_type == "tad_multi":
             intent = _adjacent_region_edit(service, session, body.language)
         else:
             intent = _gene_resolution_edit(service, session, body.message, body.language)
@@ -2069,9 +2078,16 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         # not enqueue a job until a real workflow or Hi-C source has replaced
         # the draft spec.
         is_draft = bool((session.current_spec.get("metadata") or {}).get("draft"))
-        job = service.submit_render(session).to_dict() if body.render and not is_draft else None
+        history_only = intent.action in {"undo", "redo"} and session.current_spec["figure_type"] in ARCHIVED_REGION_TYPES
+        job = service.submit_render(session).to_dict() if body.render and not is_draft and not history_only else None
         service.remember_dialogue(session_id, body.message, intent.reply)
         return {"intent": intent.to_dict(), **service.session_payload(session), "job": job}
+
+    def history_payload(session):
+        payload = service.session_payload(session)
+        # Keep old figures viewable without running the retired analysis.
+        payload["job"] = None if "archived_artifact_urls" in payload else service.submit_render(session).to_dict()
+        return payload
 
     @app.post("/api/sessions/{session_id}/undo")
     async def undo(session_id: str):
@@ -2082,8 +2098,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 service.save(session)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        job = service.submit_render(session)
-        return {**service.session_payload(session), "job": job.to_dict()}
+        return history_payload(session)
 
     @app.post("/api/sessions/{session_id}/redo")
     async def redo(session_id: str):
@@ -2094,8 +2109,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 service.save(session)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        job = service.submit_render(session)
-        return {**service.session_payload(session), "job": job.to_dict()}
+        return history_payload(session)
 
     @app.post("/api/sessions/{session_id}/restore/{version_id}")
     async def restore(session_id: str, version_id: str):
@@ -2106,8 +2120,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 service.save(session)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        job = service.submit_render(session)
-        return {**service.session_payload(session), "job": job.to_dict()}
+        return history_payload(session)
 
     @app.post("/api/sessions/{session_id}/render")
     async def render(session_id: str):
@@ -2621,8 +2634,7 @@ def _integrated_overlay_intent(
 def _tad_style_defaults(paths):
     return {
         "window_size": select_insulation_window(paths),
-        "boundary_cmap": "Blues_r", "boundary_alpha": 0.9,
-        "line_color": "#1f77b4", "boundary_color": "#d62728",
+        "boundary_cmap": "Blues", "boundary_alpha": 0.9, "triangle_ratio": 1,
     }
 
 
@@ -2788,14 +2800,10 @@ def _insulation_window_intent(service: WorkspaceService, spec: Dict[str, Any], m
         if kind == "tad_insulation":
             style = next((layer.get("style", {}) for panel in spec["panels"] for layer in panel["layers"]
                           if layer["kind"] == "hic" and layer.get("visible", True)), {})
-        palette = style.get("boundary_cmap", "Blues" if kind == "tad_diff_region" else "Blues_r")
+        palette = style.get("boundary_cmap", "Blues_r" if kind == "tad_multi" else "Blues")
         opacity = style.get("boundary_alpha", 0.9)
         reply += (f" Boundary palette {palette}, opacity {opacity}." if english else
                   f"边界色图为 {palette}，不透明度为 {opacity}。")
-        if kind == "tad_insulation":
-            line, marker = style.get("line_color", "#1f77b4"), style.get("boundary_color", "#d62728")
-            reply += (f" Insulation line {line}, boundary markers {marker}." if english else
-                      f"绝缘曲线颜色为 {line}，边界标记颜色为 {marker}。")
     return IntentResult("answer", reply, planner="insulation:columns")
 
 
@@ -2982,6 +2990,9 @@ def _chat_workflow_type(message: str) -> Optional[str]:
     text = str(message or "").casefold()
     if SimpleIntentInterpreter._parse_removed_figure_type(text) is not None:
         return None
+    for archived in ARCHIVED_REGION_TYPES:
+        if archived in text:
+            return archived
     explicit = SimpleIntentInterpreter._parse_explicit_workflow(text)
     if explicit:
         # The intent parser returns ``(figure_id, label)``.  Chat requests
@@ -3863,7 +3874,7 @@ def _chat_prepare_workflow(
         selected_scan, bindings = prepare_workflow_selection(selected_scan, figure_type, [], False)
 
     workflow_resolution = request.get("resolution")
-    if figure_type in {"compartment_multi", "compartment_diff_region"}:
+    if figure_type == "compartment_multi":
         grids = {
             _feature_grid_resolution(file.path, service.inspector)
             for file in selected_scan.files if file.usable and file.role == "compartment"
@@ -3932,14 +3943,8 @@ def _chat_workflow_confirmation(
     """Prepare a workflow or request a missing input choice."""
     english = language == "en"
     figure_type = request.get("figure_type")
-    if (figure_type in {"loop_diff_region", "tad_diff_region", "compartment_diff_region"}
-            and not request.get("query") and not request.get("gene") and not request.get("region")):
-        return IntentResult(
-            "clarify",
-            "Pair the two samples, choose the control and select the events to plot. The current view is unchanged."
-            if english else "请确认两组样本配对，再选择对照组和需要绘制的事件。当前图暂时保留。",
-            {"select_events": figure_type}, planner="chat:select-events",
-        )
+    if figure_type in ARCHIVED_REGION_TYPES:
+        return IntentResult("clarify", _archived_region_reply(figure_type, language), planner="chat:archived-region")
     try:
         spec, selected_paths, bindings, item = _chat_prepare_workflow(service, session, request)
     except _ChatWorkflowChoiceRequired as exc:
@@ -4009,14 +4014,9 @@ def _chat_workflow_confirmation(
         if "window_size" in style:
             window = format_insulation_windows((style["window_size"],))
             pending["apply_reply"] += (
-                f"\nInsulation window {window}, line {style['line_color']}, boundary markers {style['boundary_color']}."
-                if english else f"\n绝缘分数窗口 {window}，曲线 {style['line_color']}，边界标记 {style['boundary_color']}。"
+                f"\nTAD boundaries use the {window} insulation window."
+                if english else f"\nTAD 边界使用 {window} 的绝缘分数窗口。"
             )
-    if item["id"] in {"loop_diff_region", "tad_diff_region"}:
-        pending["apply_reply"] += (
-            " This is a regional comparison without event classification."
-            if english else " 当前为指定区域的普通对比图，未标注差异事件。"
-        )
     # Drawing is reversible and has no external side effect, so an explicit
     # figure request should start immediately.  The old extra “reply 确认”
     # step made the title change while leaving the canvas empty and was
@@ -4088,8 +4088,6 @@ def _auto_default_viewport(spec: Dict[str, Any], figure_type: str, inspector: Da
     start = int(viewport.get("start", 0))
     end = int(viewport.get("end", 2_000_000))
     feature_paths = _selected_feature_paths(spec, kind, inspector)
-    # A workflow may select both an event table and the matrix companion that
-    # defines its bins (notably differential TAD: boundaries + insulation).
     # Prefer the resolution encoded in those *selected* files over a stale UI
     # default.  ``analysis.resolution`` is intentionally only a fallback: the
     # official CFIZZ readers reject intervals whose length is not divisible by
@@ -4103,11 +4101,6 @@ def _auto_default_viewport(spec: Dict[str, Any], figure_type: str, inspector: Da
         )
         if value:
             resolution_candidates.append(int(value))
-    if figure_type == "tad_diff_region":
-        for feature_path in _selected_feature_paths(spec, "insulation", inspector):
-            value = companion_resolution(feature_path)
-            if value:
-                resolution_candidates.append(int(value))
     analysis_resolution = (spec.get("analysis") or {}).get("resolution")
     try:
         resolution = int(analysis_resolution)
@@ -4173,12 +4166,11 @@ def _resolve_ai_workflow_intent(session: FigureSession, intent: IntentResult) ->
     minimum_hics = {
         "hic_multi": 2, "compartment_multi": 2, "loop_integrated_multi": 2, "tad_multi": 2,
         "loop_multi": 2, "loop_apa_multi": 2,
-        "compartment_diff_region": 2, "tad_diff_region": 2,
-        "loop_diff_region": 2, "tad_diff_pileup": 2, "loop_diff_apa": 2,
+        "tad_diff_pileup": 2, "loop_diff_apa": 2,
     }.get(str(figure_type), 0)
     hic_workflows = {
         "compartment_saddle", "tad_boundary_pileup", "tracks_integrated",
-        "tad_diff_region", "loop_diff_region", "tad_diff_pileup", "loop_diff_apa",
+        "tad_diff_pileup", "loop_diff_apa",
     }
     if minimum_hics and len(selected_hics) < minimum_hics:
         return IntentResult(
@@ -4218,12 +4210,12 @@ def _resolve_ai_workflow_intent(session: FigureSession, intent: IntentResult) ->
         )
 
     operations = [{"op": "update", "target_kind": "figure", "field": "figure_type", "value": target_type}]
-    if figure_type in {"hic_multi", "tad_multi", "loop_multi", "loop_diff_region", "tad_diff_region"}:
+    if figure_type in {"hic_multi", "tad_multi", "loop_multi"}:
         hic_layers = [layer for panel in spec.get("panels", []) for layer in panel.get("layers", []) if layer.get("kind") == "hic"]
         for index, layer in enumerate(hic_layers):
             operations.extend([
                 {"op": "update", "target_kind": "layer", "target_id": layer["id"], "field": "style.triangle_ratio", "value": 1},
-                {"op": "update", "target_kind": "layer", "target_id": layer["id"], "field": "style.flip_vertical", "value": bool(index % 2) if figure_type in {"loop_multi", "loop_diff_region"} or len(hic_layers) == 2 else False},
+                {"op": "update", "target_kind": "layer", "target_id": layer["id"], "field": "style.flip_vertical", "value": bool(index % 2) if figure_type == "loop_multi" or len(hic_layers) == 2 else False},
             ])
     options = dict(spec.get("workflow_options") or {}) if spec.get("figure_type") == target_type else {}
     options.update(request.get("options") or {})
@@ -4258,9 +4250,17 @@ def _augment_compartment_patch(patch: Dict[str, Any], spec: Dict[str, Any], insp
         and operation.get("field") == "figure_type"
     ]
     target_type = str(switch_values[-1] if switch_values else spec.get("figure_type") or "")
-    if target_type == "tad_insulation" and switch_values:
-        paths = _selected_feature_paths(spec, "insulation", inspector)
-        if paths:
+    if target_type in {"tad_insulation", "tad_multi"} and switch_values:
+        selected = next((op["value"] for op in operations if op.get("field") == "workflow_source_ids"), [])
+        inputs = [item for item in spec["data_sources"] if not selected or item["id"] in selected]
+        paths = _selected_feature_paths({"data_sources": inputs}, "insulation", inspector)
+        grids = {companion_resolution(path, inspector.inspect(path, "insulation_tsv").metadata) for path in paths}
+        grids.discard(None)
+        if len(grids) > 1:
+            raise ValueError("所选 insulation 文件的 bin 宽度不一致，无法比较。")
+        if grids and spec["analysis"].get("resolution") not in grids:
+            operations.append({"op": "update", "target_kind": "analysis", "field": "resolution", "value": grids.pop()})
+        if paths and target_type == "tad_insulation":
             defaults = _tad_style_defaults(paths)
             for panel in spec.get("panels", []):
                 for layer in panel.get("layers", []):
@@ -5484,6 +5484,14 @@ def _confirmed_resolution(message: str):
     )
     if match:
         return SimpleIntentInterpreter._scaled_number(*match.groups())
+
+
+def _pairing_confirmation_text(message: str) -> bool:
+    # A pairing reply must never approve a pending scientific edit.
+    return bool(re.fullmatch(
+        r"(?:已经配对|已配对|确认配对|确认该配对|配对正确|配对无误|确认样本配对|按建议配对|"
+        r"confirm pairings?|already paired|pairings? confirmed)[。！.! ]*", message.strip(), re.I,
+    ))
 
 
 def _confirmation_text(message: str) -> bool:

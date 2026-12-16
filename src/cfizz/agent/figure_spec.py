@@ -8,7 +8,7 @@ import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from .inspection import DataInspector, InspectionResult
-from .figure_types import READY_FIGURE_TYPE_IDS
+from .figure_types import ARCHIVED_REGION_TYPES, READY_FIGURE_TYPE_IDS
 
 
 @dataclass(frozen=True)
@@ -84,11 +84,11 @@ class FigureSpecValidator:
     def __init__(self, inspector: Optional[DataInspector] = None):
         self.inspector = inspector
 
-    def validate(self, spec: Mapping[str, Any], inspect_files: bool = True) -> ValidationResult:
+    def validate(self, spec: Mapping[str, Any], inspect_files: bool = True, *, allow_archived: bool = False) -> ValidationResult:
         resolved = deepcopy(dict(spec))
         issues: List[ValidationIssue] = []
         self._apply_defaults(resolved)
-        self._validate_shape(resolved, issues)
+        self._validate_shape(resolved, issues, allow_archived=allow_archived)
 
         sources = resolved.get("data_sources")
         inspections: Dict[str, InspectionResult] = {}
@@ -125,8 +125,9 @@ class FigureSpecValidator:
             export.setdefault("dpi", 300)
             export.setdefault("output_basename", spec.get("figure_id", "cfizz_figure"))
 
-    def _validate_shape(self, spec: Dict[str, Any], issues: List[ValidationIssue]) -> None:
-        if spec.get("figure_type") not in READY_FIGURE_TYPE_IDS:
+    def _validate_shape(self, spec: Dict[str, Any], issues: List[ValidationIssue], *, allow_archived: bool) -> None:
+        kind = spec.get("figure_type")
+        if kind not in READY_FIGURE_TYPE_IDS and not (allow_archived and kind in ARCHIVED_REGION_TYPES):
             self._error(issues, "unsupported_figure_type", "$.figure_type", "该图类型尚未接入当前渲染器。")
         if spec.get("schema_version") != self.SUPPORTED_SCHEMA_VERSION:
             self._error(issues, "schema_version", "$.schema_version", "不支持该 FigureSpec 版本。", f"当前支持 {self.SUPPORTED_SCHEMA_VERSION}。")

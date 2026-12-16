@@ -1,11 +1,11 @@
 # CFIZZ Agent visualization coverage
 
-Updated 2026-12-15. This document describes the 17 visualization workflows in the Agent.
+Updated 2026-12-16 for CFIZZ Agent 0.3.1 (API 20).
 
 ## Supported catalogue
 
-The Agent has **17 figure types**, comprising **8 direct selections**, **9
-conversation workflows**, and **7 categories**.
+The Agent has **14 figure types**, comprising **8 direct selections**, **6
+conversation workflows**, and **6 categories**.
 
 | Category | Types |
 | --- | --- |
@@ -15,11 +15,19 @@ conversation workflows**, and **7 categories**.
 | TAD | `tad_insulation`, `tad_multi` |
 | Loop | `loop_heatmap`, `loop_integrated`, `loop_multi`, `loop_integrated_multi` |
 | Tracks | `tracks_integrated`, `tracks_mixed` |
-| Altered-feature visualization | `compartment_diff_region`, `tad_diff_region`, `loop_diff_region` |
 
-The Altered-feature views let users select candidate regions from per-sample
-inputs. Loop pairs use exact anchors, TAD boundaries use a shared window, and
-Compartment candidates use E1 bins. These comparisons describe detected events.
+The Agent has suspended the three differential region workflows. Existing
+sessions can display saved exports. Use the multi-sample views to compare
+a region manually. To call differential events and plot individual events,
+run CFIZZ workflows `6_1` and `6_2` separately.
+
+The two TAD views use `quick_plot_integrated` to overlay boundaries on
+triangular heatmaps. Each sample has its own insulation table. The bin
+width determines the heatmap resolution. The selected window must exist
+in every table. Visible gene, interval and signal tracks appear below the
+heatmaps. Confirm the displayed pairings on the right or reply “confirm
+pairing” in chat. Changing the selected samples requires a fresh review.
+
 Saddle, pileup and APA are available through the CFIZZ CLI or Python API.
 Use `tracks_mixed` for BigWig/GTF/BED figures or `tracks_integrated` for tracks
 alongside Hi-C.
@@ -34,7 +42,7 @@ no flips for three or more samples.
 Multi-sample Compartment accepts Hi-C plus one E1 table per sample. E1 identity
 is matched to its sample, the E1 grid determines the compatible resolution,
 and O/E arrays are computed and cached automatically. Users need not supply NPY
-files. This also applies to `compartment_diff_region`.
+files.
 
 ## Parameters and presets
 
@@ -54,9 +62,8 @@ Presets are available through chat (`publication_preset`, `comparison_preset`,
   the selected workflow supports these settings.
 
 The Agent wheel depends on the pinned CFIZZ commit `8b2ca00` and contains
-only the Agent and its integration helpers. All 17 figure profiles use that
-verified dependency. The joint insulation panel combines CFIZZ heatmaps and
-boundaries with the Agent's score curve. Each manifest records the actual
+only the Agent and its integration helpers. All 14 figure profiles use that
+verified dependency. Each manifest records the actual
 callable and commit under `renderer`.
 
 Integrated figures accept plot width, margins and gap before layout. Square

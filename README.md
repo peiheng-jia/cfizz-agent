@@ -127,7 +127,7 @@ cfizz-agent --version
 cfizz-agent --check
 ```
 
-升级后应看到 `cfizz-agent 0.3.0` 和 `API 19`。重启服务后访问 `/api/health`，核对 `version` 为 `0.3.0`、`api_revision` 为 `19`。沿用原来的 `--runtime-dir` 可打开旧会话。请用 `python -m pip show cfizz-agent` 核对 Agent 的安装路径，`pip show cfizz` 显示的是绘图库版本。
+升级后应看到 `cfizz-agent 0.3.1` 和 `API 20`。重启服务后访问 `/api/health`，核对 `version` 为 `0.3.1`、`api_revision` 为 `20`。沿用原来的 `--runtime-dir` 可打开旧会话。请用 `python -m pip show cfizz-agent` 核对 Agent 的安装路径，`pip show cfizz` 显示的是绘图库版本。
 
 若没有 `cfizz-install-renderer` 命令，先确认当前终端已激活执行安装命令时的环境。已有固定版本源码时可从 Agent 仓库执行 `PYTHONPATH=src python -m cfizz.agent.upstream --from-checkout /path/to/cfizz`。该命令只安装绘图源码，旧版包和命令入口仍需按上面的步骤更新。
 
@@ -135,7 +135,7 @@ cfizz-agent --check
 
 安装 `cfizz-agent` 时，pip 会通过 Git 安装 CFIZZ 提交 `8b2ca00b7fe630bdca2fc81091827a4ec4b5c619`。首次安装需要 Git 和网络。旧版 Agent 曾使用 `cfizz` 作为包名，升级时建议使用新环境，避免旧文件干扰版本校验。安装后执行 `cfizz-agent --check`，绘图时无需联网。
 
-17 种图型都在独立进程中使用通过源码校验的 CFIZZ。Agent 安装包只提供 `cfizz.agent` 和 `cfizz_bridge`。缺少指定版本或校验失败时会提示修复，任务不会自动切换到旧版绘图库。
+14 种图型都在独立进程中使用通过源码校验的 CFIZZ。Agent 安装包只提供 `cfizz.agent` 和 `cfizz_bridge`。缺少指定版本或校验失败时会提示修复，任务不会自动切换到旧版绘图库。
 
 直接从源码运行时，可将 `CFIZZ_CANONICAL_ROOT` 指向包含 `src/cfizz` 的指定版本检出目录，或执行 `PYTHONPATH=src python -m cfizz.agent.upstream --from-checkout /path/to/cfizz` 将该版本安装到当前环境的 `share/cfizz-agent` 目录。已有 Agent 环境也可用 `cfizz-install-renderer` 只拉取绘图源码。
 
@@ -143,20 +143,23 @@ cfizz-agent --check
 
 Compartment 在缓存未命中时仅加载目标染色体。Agent 根据每个基因组距离上的有效接触计算期望值，保留固定版本的平衡设置、对角线处理和完整 bin 范围。首次绘图会显示读取、计算、写入和校验进度。后续版本在同一染色体上改变显示区域可复用结果，导出清单中的 `oe_cache` 记录各样本的命中情况和耗时。若共享盘读数慢，可将数据放在本地磁盘并从新路径导入。
 
-| `renderer.name` | 绘图方式 |
-|---|---|
-| `canonical` | 16 种图型使用上游绘图接口。自定义字号、独立色标、基因标签避让、分组纵轴和 Compartment 配色由 Agent 在同一进程内适配。 |
-| `hybrid` | Hi-C 联合绝缘曲线图使用同一版本的上游读数、热图和边界函数。Agent 组合面板并绘制绝缘曲线，清单中列出具体的上游函数。 |
+#### 样本配对与多样本对比
+
+在右侧勾选 Hi-C 和配套分析结果，选择图形。核对每一行文件对应关系后，点击“确认配对并生成”，或在聊天中回复“已经配对”或“确认配对”。若有多个候选文件，点击“调整配对”手动指定。更换样本后请核对新的配对清单。
+
+当前可在指定区域比较多样本 Compartment、TAD 和 Loop。Agent 暂停提供这三类差异区域图，旧会话可查看已保存的图。需要判定差异事件时，请使用下文 CFIZZ 的 `6_1` 差异分析和 `6_2` 差异可视化流程。
 
 #### Loop 图对角线与导出画布
 
-单样本、多样本和差异区域的方形 Loop 热图默认保留读入矩阵的对角线信号。在“版式与比较”勾选“遮罩主对角线及两侧各 2 个 bin”并应用，即可复现旧版遮罩。该设置只影响本次绘图使用的矩阵副本。FigureSpec 使用 `analysis.mask_diagonal`，导出清单记录 `renderer.mask_diagonal`。已经导出的历史图片需重新绘制才能看到变化。
+单样本和多样本的方形 Loop 热图默认保留读入矩阵的对角线信号。在“版式与比较”勾选“遮罩主对角线及两侧各 2 个 bin”并应用，即可复现旧版遮罩。该设置只影响本次绘图使用的矩阵副本。FigureSpec 使用 `analysis.mask_diagonal`，导出清单记录 `renderer.mask_diagonal`。已经导出的历史图片需重新绘制才能看到变化。
 
 整合图和独立轨道图默认按内容补足上下留白，左右文字超出边界时也会扩展画布。若要复现上游画布尺寸，在“版式与比较”勾选“保留原始画布尺寸”并应用，或设置 `export.preserve_canvas`。保留原始尺寸时文字可能贴边或被裁切，超出边界会显示提示。两种模式均可选择 PNG、SVG、PDF。
 
 #### 调整 TAD 窗口和配色
 
-打开“版式与比较”，从所选文件的共同窗口中选择一档，设置边界色图与不透明度。单样本联合绝缘曲线图还支持修改曲线和边界标记颜色。点击“应用版式”后确认窗口变更，一次重绘所有修改。可在聊天中询问“当前 TAD 窗口和边界颜色是什么？”。
+单样本和多样本 TAD 图都调用 CFIZZ 的 `quick_plot_integrated`，在三角热图上叠加边界。勾选的基因、信号和区间轨道显示在下方。热图分辨率与 insulation 表的 bin 宽度对齐。例如，10 kb 的 bin 宽度可配合表中预计算的 100 kb 窗口。
+
+打开“版式与比较”，从所选文件的共同窗口中选择一档，设置边界色图与不透明度。点击“应用版式”后确认窗口变更，一次重绘所有修改。可在聊天中询问“当前 TAD 窗口和边界颜色是什么？”。
 
 #### Docker
 

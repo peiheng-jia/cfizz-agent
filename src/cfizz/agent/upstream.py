@@ -89,14 +89,14 @@ def install():
     print(f"CFIZZ {COMMIT} installed in {target}")
 
 
-LOOP_TYPES = {"loop_heatmap", "loop_multi", "loop_diff_region"}
-COMPARTMENT_TYPES = {"compartment", "compartment_multi", "compartment_diff_region"}
+LOOP_TYPES = {"loop_heatmap", "loop_multi"}
+COMPARTMENT_TYPES = {"compartment", "compartment_multi"}
 
-INTEGRATED_TYPES = {"loop_integrated", "loop_integrated_multi", "tad_multi", "tad_diff_region",
+INTEGRATED_TYPES = {"loop_integrated", "loop_integrated_multi", "tad_multi", "tad_insulation",
                     "hic_triangle", "hic_triangle_multi", "tracks_integrated"}
 
 
-SUPPORTED_TYPES = {"hic_square", "hic_multi", "tracks_mixed", "tad_insulation"} | LOOP_TYPES | INTEGRATED_TYPES | COMPARTMENT_TYPES
+SUPPORTED_TYPES = {"hic_square", "hic_multi", "tracks_mixed"} | LOOP_TYPES | INTEGRATED_TYPES | COMPARTMENT_TYPES
 
 
 def select_backend(figure_type, spec, *, args=None):
@@ -110,8 +110,6 @@ def select_backend(figure_type, spec, *, args=None):
 
 
 def callable_name(figure_type):
-    if figure_type == "tad_insulation":
-        return "cfizz_bridge.insulation_panel.plot_hic_with_insulation"
     if figure_type == "tracks_mixed":
         return "cfizz.api.integrated.tracks.simple.quick_plot"
     if figure_type in COMPARTMENT_TYPES:
@@ -122,6 +120,8 @@ def callable_name(figure_type):
 
 
 def render(root, figure_type, **kwargs):
+    if figure_type not in SUPPORTED_TYPES:
+        raise ValueError(f"Unsupported CFIZZ figure type: {figure_type}")
     track_report = figure_type in INTEGRATED_TYPES or figure_type == "tracks_mixed"
     if figure_type in INTEGRATED_TYPES:
         region = kwargs["region"]

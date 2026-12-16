@@ -29,8 +29,7 @@ _HIC_FIGURE_TYPES = frozenset(
     if "hic" in (item.get("input_contract", {}).get("roles") or {})
 )
 _RESOLUTION_FIGURE_TYPES = _HIC_FIGURE_TYPES
-_BALANCE_FIGURE_TYPES = _HIC_FIGURE_TYPES - frozenset({
-    "compartment_diff_region", })
+_BALANCE_FIGURE_TYPES = _HIC_FIGURE_TYPES
 _INTEGRATED_FIGURE_TYPES = frozenset(
     item["id"] for item in FIGURE_TYPES if item.get("track_mode") == "integrated"
 )
@@ -41,7 +40,7 @@ _COMPOSITE_FIGURE_TYPES = _INTEGRATED_FIGURE_TYPES | _STANDALONE_TRACK_FIGURE_TY
 _LAYOUT_FIGURE_TYPES = _COMPOSITE_FIGURE_TYPES | frozenset({
     "loop_integrated", "loop_integrated_multi", "tad_multi",
 })
-SHARED_COLOR_FIGURE_TYPES = (_INTEGRATED_FIGURE_TYPES | frozenset({"hic_multi", "tad_multi", "loop_multi", "loop_diff_region", "compartment_multi", "compartment_diff_region"})) - frozenset({"tracks_mixed"})
+SHARED_COLOR_FIGURE_TYPES = (_INTEGRATED_FIGURE_TYPES | frozenset({"hic_multi", "tad_multi", "loop_multi", "compartment_multi"})) - frozenset({"tracks_mixed"})
 _DPI_FIGURE_TYPES = _ALL_FIGURE_TYPES
 
 
@@ -107,7 +106,7 @@ def _group_for(parameter: str) -> str:
 
 _BASE_DEFINITIONS = (
     ParameterDefinition("analysis", "mask_diagonal", "boolean", "方形 Loop 图遮罩主对角线及两侧各 2 个 bin",
-                        default=False, figure_types=frozenset({"loop_heatmap", "loop_multi", "loop_diff_region"})),
+                        default=False, figure_types=frozenset({"loop_heatmap", "loop_multi"})),
     ParameterDefinition("analysis", "shared_color_scale", "boolean", "Use a common heatmap color scale across samples.", default=True, figure_types=SHARED_COLOR_FIGURE_TYPES),
     ParameterDefinition("figure", "title", "string", "工作区与图标题", figure_types=_ALL_FIGURE_TYPES),
     ParameterDefinition(
@@ -151,7 +150,7 @@ _BASE_DEFINITIONS = (
     ),
     ParameterDefinition(
         "export", "preserve_canvas", "boolean", "保留原始画布尺寸，不增加上下留白",
-        default=False, figure_types=_LAYOUT_FIGURE_TYPES | frozenset({"tad_diff_region"}),
+        default=False, figure_types=_LAYOUT_FIGURE_TYPES,
     ),
     ParameterDefinition("panel", "label", "string", "面板标题", figure_types=_COMPOSITE_FIGURE_TYPES),
     ParameterDefinition(
@@ -181,19 +180,19 @@ _LAYER_STYLE_DEFINITIONS = (
     ParameterDefinition(
         "layer", "style.triangle_ratio", "number", "三角热图的相对高度（不是 Loop 圈大小）",
         0.05, 1.5, layer_kinds=frozenset({"hic"}), default=0.5,
-        figure_types=frozenset({"hic_triangle", "hic_triangle_multi", "tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        figure_types=frozenset({"hic_triangle", "hic_triangle_multi", "tad_insulation", "tracks_integrated"}),
     ),
     ParameterDefinition(
         "layer", "style.flip_vertical", "boolean", "是否上下翻转三角热图",
         layer_kinds=frozenset({"hic"}), default=False,
-        figure_types=frozenset({"hic_triangle", "hic_triangle_multi", "tad_insulation", "tad_diff_region", "tracks_integrated", "loop_integrated", "loop_integrated_multi"}),
+        figure_types=frozenset({"hic_triangle", "hic_triangle_multi", "tad_insulation", "tracks_integrated", "loop_integrated", "loop_integrated_multi"}),
     ),
     ParameterDefinition(
         "layer", "style.color_scale", "enum", "Hi-C 色标缩放",
         enum=("linear", "log"), layer_kinds=frozenset({"hic"}), default="linear",
         figure_types=frozenset({
             "hic_triangle", "hic_triangle_multi", "tracks_integrated",
-            "hic_square", "loop_heatmap",
+            "hic_square", "loop_heatmap", "tad_insulation",
         }),
     ),
     ParameterDefinition(
@@ -214,33 +213,31 @@ _LAYER_STYLE_DEFINITIONS = (
     ParameterDefinition(
         "layer", "style.window_size", "integer", "TAD insulation 窗口（bp）", 1_000, 10_000_000,
         scientific=True, layer_kinds=frozenset({"hic"}), default=100_000,
-        figure_types=frozenset({"tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        figure_types=frozenset({"tad_insulation", "tracks_integrated"}),
     ),
     ParameterDefinition(
-        "layer", "style.boundary_cmap", "string", "TAD 边界色图", layer_kinds=frozenset({"hic"}), default="Blues_r",
-        figure_types=frozenset({"tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        "layer", "style.boundary_cmap", "string", "TAD 边界色图", layer_kinds=frozenset({"hic"}), default="Blues",
+        figure_types=frozenset({"tad_insulation", "tracks_integrated"}),
     ),
     ParameterDefinition(
         "layer", "style.boundary_alpha", "number", "TAD 边界透明度", 0, 1, layer_kinds=frozenset({"hic"}), default=0.9,
-        figure_types=frozenset({"tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        figure_types=frozenset({"tad_insulation", "tracks_integrated"}),
     ),
-    ParameterDefinition("layer", "style.line_color", "string", "Insulation score line color", layer_kinds=frozenset({"hic"}), default="#1f77b4", figure_types=frozenset({"tad_insulation"})),
-    ParameterDefinition("layer", "style.boundary_color", "string", "Insulation boundary marker color", layer_kinds=frozenset({"hic"}), default="#d62728", figure_types=frozenset({"tad_insulation"})),
     # These are direct CFIZZ single-figure arguments.  They are deliberately
     # scoped so a marker-size request cannot be confused with triangle height
     # on an unrelated Hi-C figure.
     ParameterDefinition(
         "layer", "style.loop_color", "string", "Loop 圈颜色", layer_kinds=frozenset({"hic"}), default="blue",
-        figure_types=frozenset({"loop_heatmap", "hic_triangle", "hic_triangle_multi", "tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        figure_types=frozenset({"loop_heatmap", "hic_triangle", "hic_triangle_multi", "tracks_integrated"}),
     ),
     ParameterDefinition(
         "layer", "style.loop_alpha", "number", "Loop 圈透明度", 0, 1, layer_kinds=frozenset({"hic"}), default=0.6,
-        figure_types=frozenset({"loop_heatmap", "hic_triangle", "hic_triangle_multi", "tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        figure_types=frozenset({"loop_heatmap", "hic_triangle", "hic_triangle_multi", "tracks_integrated"}),
     ),
     ParameterDefinition(
         "layer", "style.loop_size", "number", "Loop 圈/marker 大小（不是热图高度）", 0.1, 1000,
         layer_kinds=frozenset({"hic"}), default=2,
-        figure_types=frozenset({"loop_heatmap", "hic_triangle", "hic_triangle_multi", "tad_insulation", "tad_diff_region", "tracks_integrated"}),
+        figure_types=frozenset({"loop_heatmap", "hic_triangle", "hic_triangle_multi", "tracks_integrated"}),
     ),
     ParameterDefinition("layer", "style.positive_color", "string", "Compartment 正值颜色", layer_kinds=frozenset({"hic"}), default="red", figure_types=frozenset({'compartment'})),
     ParameterDefinition("layer", "style.negative_color", "string", "Compartment 负值颜色", layer_kinds=frozenset({"hic"}), default="blue", figure_types=frozenset({'compartment'})),
@@ -288,10 +285,7 @@ _WORKFLOW_DEFINITIONS = (
     ParameterDefinition("figure", "workflow_options.plot_size", "number", "多样本 Hi-C 子图尺寸", 0.5, 50, default=4, figure_types=frozenset({'hic_multi'})),
 
     # A/B compartment regional comparison.
-    ParameterDefinition("figure", "workflow_options.vmin", "number", "Compartment 色标下限", -100, 100, default=-2, figure_types=frozenset({'compartment_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.vmax", "number", "Compartment 色标上限", -100, 100, default=2, figure_types=frozenset({'compartment_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.plot_size", "number", "Compartment 子图尺寸", 0.5, 50, default=3.0, figure_types=frozenset({'compartment_diff_region', 'compartment_multi'})),
-    ParameterDefinition("figure", "workflow_options.bar_height_ratio", "number", "E1 轨道高度比例", 0.05, 2, default=0.3, figure_types=frozenset({'compartment_diff_region'})),
+    ParameterDefinition("figure", "workflow_options.plot_size", "number", "Compartment 子图尺寸", 0.5, 50, default=3.0, figure_types=frozenset({'compartment_multi'})),
 
     # Differential compartment scatter categories and marginal densities.
 
@@ -308,25 +302,17 @@ _WORKFLOW_DEFINITIONS = (
     ParameterDefinition("figure", "workflow_options.boundary_cmap", "string", "TAD 边界色图", default="Blues_r", figure_types=frozenset({'tad_multi'})),
     ParameterDefinition("figure", "workflow_options.boundary_alpha", "number", "TAD 边界透明度", 0, 1, default=0.9, figure_types=frozenset({'tad_multi'})),
 
-    # TAD differential regional workflow uses the integrated renderer.
-    ParameterDefinition("figure", "workflow_options.window_size", "integer", "差异区域 Insulation 窗口（bp）", 1_000, 10_000_000, default=100_000, scientific=True, figure_types=frozenset({'tad_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.cmap", "string", "差异区域 Hi-C 色图", default="Reds", figure_types=frozenset({'tad_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.color_scale", "enum", "差异区域 Hi-C 色标缩放", enum=("linear", "log"), default="linear", figure_types=frozenset({'tad_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.triangle_ratio", "number", "差异区域三角热图高度比例", 0.05, 1.5, default=0.5, figure_types=frozenset({'tad_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.boundary_cmap", "string", "差异区域边界色图", default="Blues", figure_types=frozenset({'tad_diff_region'})),
-    ParameterDefinition("figure", "workflow_options.boundary_alpha", "number", "差异区域边界透明度", 0, 1, default=0.9, figure_types=frozenset({'tad_diff_region'})),
-
     # Loop regional comparison and APA.  ``loop_size`` is the marker area
     # passed by CFIZZ's scatter call; it is intentionally not triangle_ratio.
-    ParameterDefinition("figure", "workflow_options.cmap", "string", "Loop 热图色图", default="Reds", figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.vmin", "number_or_null", "Loop 热图色标下限；null 表示自动", -1e12, 1e12, figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.vmax", "number_or_null", "Loop 热图色标上限；null 表示自动", -1e12, 1e12, figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.color_scale", "enum", "Loop 色标缩放", enum=("linear", "log"), default="linear", figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.loop_color", "string", "Loop 圈颜色", default="blue", figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.loop_alpha", "number", "Loop 圈透明度", 0, 1, default=0.6, figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.loop_size", "number", "Loop 圈大小（CFIZZ marker size）", 0.1, 1000, default=12, figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.cmap", "string", "Loop 热图色图", default="Reds", figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.vmin", "number_or_null", "Loop 热图色标下限；null 表示自动", -1e12, 1e12, figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.vmax", "number_or_null", "Loop 热图色标上限；null 表示自动", -1e12, 1e12, figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.color_scale", "enum", "Loop 色标缩放", enum=("linear", "log"), default="linear", figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.loop_color", "string", "Loop 圈颜色", default="blue", figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.loop_alpha", "number", "Loop 圈透明度", 0, 1, default=0.6, figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.loop_size", "number", "Loop 圈大小（CFIZZ marker size）", 0.1, 1000, default=12, figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
     ParameterDefinition("figure", "workflow_options.triangle_ratio", "number", "Loop 整合三角热图高度比例（不改变 Loop 圈大小）", 0.05, 1.5, default=1.0, figure_types=frozenset({'loop_integrated', 'loop_integrated_multi'})),
-    ParameterDefinition("figure", "workflow_options.plot_size", "number", "Loop 子图尺寸", 0.5, 50, default=4, figure_types=frozenset({'loop_multi', 'loop_diff_region', 'loop_integrated', 'loop_integrated_multi'})),
+    ParameterDefinition("figure", "workflow_options.plot_size", "number", "Loop 子图尺寸", 0.5, 50, default=4, figure_types=frozenset({'loop_multi', 'loop_integrated', 'loop_integrated_multi'})),
 
     # Differential classification bar charts.
 )

@@ -50,7 +50,7 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
                 layer["visible"] = layer["kind"] in {"genes", "hic"}
                 if layer["kind"] == "genes":
                     layer["label"] = "Genes"
-        for figure_type in ("hic_square", "compartment", "loop_heatmap", "loop_multi", "loop_integrated", "loop_integrated_multi", "loop_diff_region"):
+        for figure_type in ("hic_square", "compartment", "loop_heatmap", "loop_multi", "loop_integrated", "loop_integrated_multi"):
             spec["figure_type"] = figure_type
             response = await self.client.post("/api/sessions", json={"session_id": figure_type, "spec": spec})
             self.assertEqual(response.status_code, 200, response.text)
@@ -59,8 +59,9 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(metadata["unrendered_track_labels"], ["Genes"])
             restored = await self.client.get("/api/sessions/" + figure_type, headers={"Accept-Language": "en"})
             self.assertIn("omits Genes", restored.json()["spec"]["metadata"]["track_renderer_note"])
-        spec["figure_type"] = "tracks_integrated"
-        self.assertFalse(agent_web._unrendered_track_notice(spec))
+        for figure_type in ("tracks_integrated", "tad_multi", "tad_insulation"):
+            spec["figure_type"] = figure_type
+            self.assertFalse(agent_web._unrendered_track_notice(spec))
 
     async def test_history_navigation_invalidates_pending_and_rejects_stale_manifest(self):
         service = self.app.state.workspace
@@ -107,7 +108,29 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("mismatch", outcome.error)
         self.assertEqual(image.read_bytes(), b"previous")
 
-    async def test_chat_diff_workflows_wait_for_explicit_event_selection(self):
+    async def test_archived_region_history_uses_saved_files_without_rerender(self):
+        service = self.app.state.workspace
+        session = service.create("old_region", load_spec())
+        session.replace_spec(load_spec())
+        service.save(session)
+        saved = service.session_root / "old_region.json"
+        history = json.loads(saved.read_text())
+        history["revisions"][0]["spec"]["figure_type"] = "loop_diff_region"
+        saved.write_text(json.dumps(history))
+        service.sessions.pop(session.session_id)
+        output = service.artifact_root / "old_region" / "v0001"
+        output.mkdir(parents=True)
+        (output / "saved.png").write_bytes(b"previous")
+        with patch.object(service.jobs, "submit") as submit:
+            restored = await self.client.post("/api/sessions/old_region/undo")
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertIsNone(restored.json()["job"])
+            self.assertEqual(restored.json()["archived_artifact_urls"], ["/artifacts/old_region/v0001/saved.png"])
+            denied = await self.client.post("/api/sessions/old_region/render")
+            self.assertEqual(denied.status_code, 410)
+            submit.assert_not_called()
+
+    async def test_chat_rejects_archived_diff_workflows_without_rendering(self):
         await self.client.post("/api/sessions/blank", json={"session_id": "events"})
         for name in ("Loop", "TAD", "Compartment"):
             response = await self.client.post("/api/sessions/events/chat", json={
@@ -116,23 +139,28 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             })
             self.assertEqual(response.status_code, 200, response.text)
             result = response.json()
-            self.assertEqual(result["intent"]["planner"], "chat:select-events", result["intent"])
-            self.assertEqual(result["intent"]["patch"]["select_events"], name.lower() + "_diff_region")
+            self.assertEqual(result["intent"]["planner"], "chat:archived-region", result["intent"])
+            self.assertIn("差异区域图暂未开放", result["intent"]["reply"])
             self.assertEqual(result["version_id"], "v0001")
             self.assertIsNone(result["job"])
+
+        for endpoint in ("differential-regions", "compartment-regions"):
+            response = await self.client.post("/api/" + endpoint, json={})
+            self.assertEqual(response.status_code, 410)
 
     async def test_health_and_workspace_page(self):
         health = (await self.client.get("/api/health")).json()
         self.assertEqual(health["status"], "ok")
-        self.assertEqual(health["api_revision"], 19)
-        self.assertEqual(health["version"], "0.3.0")
+        self.assertEqual(health["api_revision"], 20)
+        self.assertEqual(health["version"], "0.3.1")
         planner = (await self.client.get("/api/planner")).json()
         self.assertIn(planner["mode"], {"rules", "ai-assisted"})
         catalog = (await self.client.get("/api/planners")).json()
         self.assertEqual([item["id"] for item in catalog["providers"]], ["local", "openai", "deepseek"])
         self.assertTrue(catalog["providers"][0]["available"])
         figure_types = (await self.client.get("/api/figure-types")).json()["figure_types"]
-        self.assertEqual(len([item for item in figure_types if item["ready"]]), 17)
+        self.assertEqual(len([item for item in figure_types if item["ready"]]), 14)
+        self.assertFalse(any(item["id"].endswith("_diff_region") for item in figure_types))
         english_types = (await self.client.get("/api/figure-types?language=en")).json()["figure_types"]
         self.assertEqual(len(english_types), len(figure_types))
         self.assertEqual(next(item for item in english_types if item["id"] == "hic_triangle")["label"], "Triangular Hi-C heatmap")
@@ -145,7 +173,7 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             {item["category"] for item in figure_types},
-            {"basic_hic", "comparison", "compartment", "tad", "loop", "tracks", "differential"},
+            {"basic_hic", "comparison", "compartment", "tad", "loop", "tracks"},
         )
         response = await self.client.get("/")
         self.assertEqual(response.status_code, 200, response.text)
@@ -154,6 +182,8 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('id="chatTab"', response.text)
         self.assertIn('id="historyPanel"', response.text)
         self.assertIn('id="contextPane"', response.text)
+        self.assertIn('id="confirmPairing"', response.text)
+        self.assertNotIn('id="regionPicker"', response.text)
         self.assertIn('id="openContextFileDialog"', response.text)
         self.assertIn('id="contextFileDialog"', response.text)
         self.assertIn('id="contextPickerSearch"', response.text)
@@ -2131,6 +2161,38 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["intent"]["action"], "clarify")
         self.assertIsNone(payload["job"])
         self.assertEqual(payload["version_id"], "v0001")
+
+    async def test_chat_accepts_only_current_displayed_pairing(self):
+        await self.client.post("/api/sessions/blank", json={"session_id": "confirm_tad"})
+        url = "/api/sessions/confirm_tad/chat"
+        hic = str(PROJECT_ROOT / "demo/data/hiPSC_nor_chr17.mcool")
+        ins = str(next((PROJECT_ROOT / "demo/output/5_1_primary_analysis_template/1_computation/tad/hiPSC_nor")
+                       .glob("*.10000.insulation.tsv")))
+        paths = [hic, ins]
+        pairing = dict(figure_type="tad_insulation", version_id="v0001", selected_paths=paths,
+                       workflow_bindings=[dict(anchor_path=hic, sample="hiPSC_nor", companions={"insulation": ins})],
+                       gene="chr17:75400000-76340000", resolution=100000)
+        selection = dict(dataset_path=hic, selected_paths=paths, source_paths=paths)
+        body = dict(message="已经配对", provider="deepseek", render=False, dataset_selection=selection)
+        pending = self.app.state.workspace.pending_actions
+        pending["confirm_tad"] = {"kind": "gene"}
+        missing = (await self.client.post(url, json=body)).json()
+        self.assertEqual(missing["intent"]["action"], "clarify")
+        self.assertIn("confirm_tad", pending)
+        selection.update(pairing=pairing, selected_paths=[hic])
+        self.assertEqual((await self.client.post(url, json=body)).status_code, 409)
+        selection["selected_paths"] = paths
+        response = await self.client.post(url, json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["intent"]["planner"], "chat:pairing")
+        self.assertIn("已确认", result["intent"]["reply"])
+        self.assertEqual(result["spec"]["figure_type"], "tad_insulation")
+        self.assertEqual(result["spec"]["metadata"]["workflow_bindings"][0]["companions"]["insulation"], ins)
+        self.assertEqual(result["spec"]["analysis"]["resolution"], 10000)
+        self.assertNotIn("confirm_tad", pending)
+        body["message"] = "确认配对"
+        self.assertEqual((await self.client.post(url, json=body)).status_code, 409)
 
     async def test_pairing_confirmation_with_resolution_keeps_view_and_type(self):
         spec = load_spec()
