@@ -124,7 +124,8 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_health_and_workspace_page(self):
         health = (await self.client.get("/api/health")).json()
         self.assertEqual(health["status"], "ok")
-        self.assertEqual(health["api_revision"], 18)
+        self.assertEqual(health["api_revision"], 19)
+        self.assertEqual(health["version"], "0.3.0")
         planner = (await self.client.get("/api/planner")).json()
         self.assertIn(planner["mode"], {"rules", "ai-assisted"})
         catalog = (await self.client.get("/api/planners")).json()
@@ -945,6 +946,27 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(refreshed.status_code, 200, refreshed.text)
             self.assertEqual(scan_sources.call_count, 2)
+
+    async def test_deselected_gtf_is_not_searched_on_first_or_cached_build(self):
+        selected = str(PROJECT_ROOT / "demo/data/hiPSC_nor_chr17.mcool")
+        annotation = str(PROJECT_ROOT / "demo/data/FOXJ1.gtf")
+        body = {"path": "demo/data", "gene": "FOXJ1", "selected_paths": [selected],
+                "session_id": "selected_annotation", "render": False}
+        references = self.app.state.workspace.references
+        with patch.object(references, "locate_gene", wraps=references.locate_gene) as locate:
+            for _ in range(2):
+                response = await self.client.post("/api/sessions/from-dataset", json=body)
+                self.assertEqual(response.status_code, 200, response.text)
+                inventory = response.json()["dataset_scan"]
+                self.assertIn(annotation, [item["path"] for item in inventory["files"]])
+                self.assertNotIn("user_annotation", inventory["reference"])
+                self.assertEqual(inventory["gene"]["gene"], "FOXJ1")
+            self.assertTrue(locate.called)
+            self.assertTrue(all(call.args[2] is None for call in locate.call_args_list))
+            body["selected_paths"].append(annotation)
+            response = await self.client.post("/api/sessions/from-dataset", json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["dataset_scan"]["reference"]["user_annotation"], annotation)
 
     async def test_concurrent_identical_scans_share_one_backend_scan(self):
         original = agent_web._scan_dataset_sources

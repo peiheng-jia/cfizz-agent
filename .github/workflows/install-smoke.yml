@@ -51,3 +51,13 @@ jobs:
         run: |
           smoke_env="${RUNNER_TEMP}/cfizz-wheel-${{ matrix.python-version }}"
           "${smoke_env}/bin/python" -m unittest tests.agent.test_bundled
+
+      - name: Check editable install beside the pinned renderer
+        run: |
+          smoke_env="${RUNNER_TEMP}/cfizz-wheel-${{ matrix.python-version }}"
+          "${smoke_env}/bin/python" -m pip install --no-deps -e .
+          cd "$(mktemp -d)"
+          export PATH="${smoke_env}/bin:${PATH}"
+          cfizz-agent --check
+          cfizz-install-renderer --help
+          python -c 'import cfizz.agent, os, pathlib; assert pathlib.Path(cfizz.agent.__file__).resolve().is_relative_to(pathlib.Path(os.environ["GITHUB_WORKSPACE"]) / "src")'

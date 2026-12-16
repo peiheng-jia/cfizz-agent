@@ -24,6 +24,14 @@ _WORKFLOW_FIGURE_TYPES = {
 }
 
 
+def _sample_title(source, layer=None):
+    """Resolve legacy single-file specs whose title fields contain only 'Hi-C'."""
+    for value in ((layer or {}).get("label"), source.get("sample"), source.get("label")):
+        if value and value.strip().casefold() not in {"", "hi-c", "hic"}:
+            return value
+    return Path(source["path"]).stem
+
+
 def _ordered_panels_for_render(panels: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Return panels in the visual order expected by CFIZZ's integrated API.
 
@@ -226,7 +234,7 @@ class CfizzRenderAdapter:
             style = layer.get("style", {})
             hic = {
                 "file": str(self.validator.inspector.resolve_path(source["path"])) if self.validator.inspector else source["path"],
-                "name": layer.get("label") or source.get("label") or source.get("sample"),
+                "name": _sample_title(source, layer),
                 "cmap": style.get("cmap", "Reds"),
                 "triangle_ratio": style.get("triangle_ratio", 0.5),
                 "flip_vertical": style.get("flip_vertical", False),
@@ -404,7 +412,7 @@ class CfizzRenderAdapter:
         formats = export.get("formats", ["svg", "png", "pdf"])
         output_basename = self._safe_basename(export.get("output_basename", resolved["figure_id"]))
         output_prefix = str(self.output_root / output_basename)
-        sample_names = [item.get("sample") or item.get("label") or Path(path(item)).stem for item in hic_sources]
+        sample_names = [_sample_title(item) for item in hic_sources]
         common = {
             "chrom": viewport["chrom"], "start": viewport["start"], "end": viewport["end"],
             "resolution": int(resolution), "balance": analysis.get("balance", True),
@@ -1068,6 +1076,7 @@ class CfizzRenderAdapter:
 
             self.cache_events.clear()
             self.backend = {}
+            render_progress = 25
             figure_type = request.validation.resolved_spec["figure_type"]
             # Some legacy sessions kept the single-loop ID for a two-layer triangle.
             backend_type = ("loop_integrated_multi" if figure_type == "loop_heatmap"
@@ -1078,10 +1087,11 @@ class CfizzRenderAdapter:
             else:
                 root = upstream.select_backend(backend_type, spec, args=request.kwargs)
                 if backend_type in upstream.COMPARTMENT_TYPES:
-                    progress("preparing_oe", 20)
                     from .oe_cache import prepare_compartment
                     cache = self.cache_root or self.output_root / ".compartment_cache"
-                    prepare_compartment(request, cache, spec["analysis"].get("normalization", "raw"), self.cache_events)
+                    prepare_compartment(request, cache, spec["analysis"].get("normalization", "raw"),
+                                        self.cache_events, progress)
+                    render_progress = 82
                 analysis = spec.get("analysis", {})
                 export = spec.get("export", {})
                 options = dict(font_size=spec.get("layout", {}).get("font_size", 5),
@@ -1106,7 +1116,8 @@ class CfizzRenderAdapter:
                         "cfizz.api.integrated.heatmap_tracks._plot_tad_boundaries_on_heatmap",
                     ])
                 renderer = partial(upstream.render, root, backend_type, **options)
-            progress("running_analysis" if figure_type in _WORKFLOW_FIGURE_TYPES else "reading_and_rendering", 25)
+            progress("running_analysis" if figure_type in _WORKFLOW_FIGURE_TYPES else "reading_and_rendering",
+                     render_progress)
             if figure_type in {"loop_diff_region", "tad_diff_region"} and spec.get("metadata", {}).get("comparison"):
                 from tempfile import TemporaryDirectory
                 from .regions import event_render_args
@@ -1222,7 +1233,7 @@ class CfizzRenderAdapter:
             entrypoint=entrypoints[figure_type],
             kwargs={
                 "source_path": source_path,
-                "sample_name": hic_layer.get("label") or source.get("sample") or Path(source_path).stem,
+                "sample_name": _sample_title(source, hic_layer),
                 "companion_path": companion_path,
                 "oe_companion_path": oe_companion_path,
                 "chrom": viewport["chrom"],

@@ -1,4 +1,4 @@
-const EXPECTED_API_REVISION = 18;
+const EXPECTED_API_REVISION = 19;
 const LOCAL_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
 const LOCAL_UPLOAD_SUFFIXES = new Set(['.cool','.mcool','.bw','.bigwig','.gtf','.gff','.gff3','.bed','.bedpe','.tsv','.txt','.npy']);
 const storedFigureZoom = Number.parseInt(localStorage.getItem('cfizz-figure-zoom') || '', 10);
@@ -516,9 +516,17 @@ function formatJobDuration(seconds) {
 }
 function renderStageText(stage) {
   const labels = state.language === 'en' ? {
+    waiting_oe:'Waiting for a shared calculation', starting_oe:'Starting O/E calculation',
+    reading_oe:'Reading chromosome contacts', computing_expected:'Computing expected contacts',
+    normalizing_oe:'Normalizing contacts', writing_oe:'Writing O/E matrix',
+    verifying_oe:'Verifying O/E cache', cached_oe:'Reusing O/E matrix', ready_oe:'O/E matrix ready',
     queued:'Queued', starting_worker:'Starting renderer', validating_inputs:'Checking inputs', loading_renderer:'Preparing CFIZZ', preparing_oe:'Preparing O/E matrices', reading_and_rendering:'Reading data and rendering', running_analysis:'Running analysis', aggregating_contacts:'Aggregating genome-wide contacts', verifying_outputs:'Checking output files', publishing_artifacts:'Publishing the figure', cancelling:'Stopping calculation', cancelled:'Cancelled', completed:'Complete', failed:'Failed'
   } : {
-    queued:'等待绘图资源', starting_worker:'启动绘图进程', validating_inputs:'检查输入数据', loading_renderer:'准备 CFIZZ 绘图器', preparing_oe:'准备 O/E 矩阵', reading_and_rendering:'读取数据并绘图', running_analysis:'执行分析计算', aggregating_contacts:'聚合全基因组接触', verifying_outputs:'检查输出文件', publishing_artifacts:'发布绘图结果', cancelling:'停止计算进程', cancelled:'已取消', completed:'已完成', failed:'生成失败'
+    waiting_oe:'等待共享计算完成', starting_oe:'启动 O/E 计算',
+    reading_oe:'读取染色体接触矩阵', computing_expected:'计算期望接触频率',
+    normalizing_oe:'计算 O/E 比值', writing_oe:'写入 O/E 矩阵',
+    verifying_oe:'校验 O/E 缓存', cached_oe:'复用 O/E 缓存', ready_oe:'O/E 矩阵已就绪',
+    queued:'等待绘图资源', starting_worker:'启动绘图进程', validating_inputs:'检查输入数据', loading_renderer:'准备 CFIZZ 绘图器', preparing_oe:'检查 O/E 缓存', reading_and_rendering:'读取数据并绘图', running_analysis:'执行分析计算', aggregating_contacts:'聚合全基因组接触', verifying_outputs:'检查输出文件', publishing_artifacts:'发布绘图结果', cancelling:'停止计算进程', cancelled:'已取消', completed:'已完成', failed:'生成失败'
   };
   return labels[stage] || (state.language === 'en' ? 'Processing' : '处理中');
 }
@@ -528,7 +536,16 @@ function renderStageDetail(stage, job={}) {
     queued: queuedPosition > 1 ? `${queuedPosition - 1} task(s) are ahead of this build.` : 'The task will start as soon as the renderer is free.',
     starting_worker:'Creating an isolated process so this build can be cancelled safely.',
     validating_inputs:'Checking file access, sample pairing, region, and resolution.',
-    preparing_oe:'Checking cached O/E matrices. The first calculation may take several minutes.',
+    preparing_oe:'Checking for a matching chromosome, resolution and balancing mode.',
+    waiting_oe:'Another job is preparing this matrix. Its result will be reused.',
+    starting_oe:'No matching cache entry. Starting a calculation for this chromosome only.',
+    reading_oe:'Reading the selected chromosome. A local copy can speed up access on shared drives.',
+    computing_expected:'Averaging valid contacts at each genomic distance.',
+    normalizing_oe:'Dividing observed contacts by the expected values.',
+    writing_oe:'Saving the matrix and its metadata.',
+    verifying_oe:'Checking matrix dimensions and file integrity.',
+    cached_oe:'Using a verified matrix from a previous calculation.',
+    ready_oe:'The verified matrix can be reused for other regions on this chromosome.',
     loading_renderer:'Loading the selected CFIZZ workflow and plotting dependencies.',
     reading_and_rendering:'Reading the selected matrix region, laying out panels, and exporting the figure.',
     running_analysis:'Computing the selected analysis, then composing and exporting its panels.',
@@ -540,7 +557,16 @@ function renderStageDetail(stage, job={}) {
     queued: queuedPosition > 1 ? `前面还有 ${queuedPosition - 1} 个绘图任务。` : '绘图器空闲后会立即开始。',
     starting_worker:'正在创建独立绘图进程，便于安全取消本次任务。',
     validating_inputs:'正在检查文件权限、样本配对、绘图区域和分辨率。',
-    preparing_oe:'正在检查 O/E 缓存。首次计算可能需要几分钟，同一染色体的后续区块可复用结果。',
+    preparing_oe:'正在核对缓存的染色体、分辨率和平衡设置。',
+    waiting_oe:'另一个任务正在准备同一份矩阵，完成后将直接复用。',
+    starting_oe:'未找到匹配的缓存，开始计算所选染色体。',
+    reading_oe:'仅读取所选染色体。共享盘读数较慢时，可将数据复制到本地磁盘后再绘图。',
+    computing_expected:'正在按基因组距离计算有效接触频率的均值。',
+    normalizing_oe:'正在用观测接触频率除以对应距离的期望值。',
+    writing_oe:'正在保存矩阵和计算参数。',
+    verifying_oe:'正在检查矩阵尺寸和文件完整性。',
+    cached_oe:'已找到校验通过的矩阵，直接复用上次计算结果。',
+    ready_oe:'矩阵已通过校验，同一染色体的其他区域可以复用。',
     loading_renderer:'正在加载所选 CFIZZ 工作流及绘图依赖。',
     reading_and_rendering:'正在读取所选矩阵区域、排列面板并导出图片。',
     running_analysis:'正在执行所选分析，然后组合面板并导出图片。',
@@ -571,6 +597,10 @@ function updateRenderClock() {
     return;
   }
   const receivedAgo = Math.max(0, (Date.now() - Number(info.receivedAt || Date.now())) / 1000);
+  if (info.oe_chrom && info.status === 'running' && info.stage) {
+    const duration = formatJobDuration((Number(info.stage_elapsed_seconds) || 0) + receivedAgo);
+    $('renderStage').textContent = [renderStageText(info.stage), info.oe_chrom, duration].join(' · ');
+  }
   const hasRemainingEstimate = info.estimated_remaining_seconds !== null
     && info.estimated_remaining_seconds !== undefined
     && Number.isFinite(Number(info.estimated_remaining_seconds));
@@ -580,7 +610,9 @@ function updateRenderClock() {
   if (remaining !== null && remaining > 0) {
     $('renderEta').textContent = t(info.status === 'queued' ? 'etaQueued' : 'eta', formatJobDuration(remaining));
   } else if (info.status === 'running' && Number(info.estimated_total_seconds) > 0 && elapsed >= Number(info.estimated_total_seconds)) {
-    $('renderEta').textContent = t('etaOverrun');
+    $('renderEta').textContent = info.oe_chrom
+      ? (state.language === 'en' ? 'Re-estimating after this step' : '本阶段结束后重新估算')
+      : t('etaOverrun');
   } else {
     $('renderEta').textContent = t('etaCalculating');
   }

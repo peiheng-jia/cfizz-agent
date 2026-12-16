@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 COMMIT = "8b2ca00b7fe630bdca2fc81091827a4ec4b5c619"
 SOURCE_DIGEST = "0c68c38643ef130dbd5b995a5042e28fd5d23334532ee811a84008f183b0c89a"
@@ -20,14 +20,21 @@ def source_path(root):
     return root / "src" if (root / "src" / "cfizz").is_dir() else root
 
 
+def _renderer_files(package):
+    for path in sorted(package.rglob("*.py"), key=lambda p: p.relative_to(package).as_posix()):
+        # Exclude the Agent distribution and the pinned checkout's ignored
+        # backup conventions. Unknown modules and edits still fail verification.
+        if path.relative_to(package).parts[0] == "agent":
+            continue
+        if any(path.match(pattern) for pattern in ("*_bak_*.py", "*_backup_*.py", "*.tmp.py")):
+            continue
+        yield path
+
+
 def digest(root):
     package = source_path(root) / "cfizz"
     result = sha256()
-    for path in sorted(package.rglob("*.py"), key=lambda p: p.relative_to(package).as_posix()):
-        # A wheel install places the separate cfizz.agent distribution beside
-        # cfizz.io, cfizz.viz etc. Only hash files owned by the upstream package.
-        if path.relative_to(package).parts[0] == "agent":
-            continue
+    for path in _renderer_files(package):
         result.update(path.relative_to(package).as_posix().encode() + b"\0")
         result.update(sha256(path.read_bytes().replace(b"\r\n", b"\n")).digest())
     return result.hexdigest()
@@ -74,7 +81,7 @@ def install():
                                 ["checkout", "--detach", "FETCH_HEAD"]):
                     subprocess.run(["git", *command], cwd=source, check=True)
             stage = Path(tmp) / "stage"
-            for path in (source / "src" / "cfizz").rglob("*.py"):
+            for path in _renderer_files(source / "src" / "cfizz"):
                 dest = stage / path.relative_to(source)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, dest)
@@ -136,16 +143,36 @@ def runtime_signatures():
     return {}
 
 
-def compute_oe(**kwargs):
+def compute_oe(*, progress_callback=None, **kwargs):
     """Use the verified library even when the web server runs from source."""
     root = select_backend("compartment", {})
-    return Path(_run(root, {"operation": "compute_oe", "args": kwargs}, report=True))
+    return Path(_run(root, {"operation": "compute_oe", "args": kwargs}, report=True,
+                     progress_callback=progress_callback))
 
 
-def _run(root, request, *, report):
+def _run(root, request, *, report, progress_callback=None):
     payload = json.dumps(request, ensure_ascii=False)
     worker = Path(__file__).with_name("_upstream_worker.py")
-    result = subprocess.run([sys.executable, "-I", "-B", str(worker), str(source_path(root))],
+    command = [sys.executable, "-I", "-B", str(worker), str(source_path(root))]
+    if progress_callback is not None:
+        # Stream flushed stage notifications while the isolated worker runs.
+        # Keep library diagnostics off the protocol pipe, even on verbose jobs.
+        with TemporaryFile() as input_file, TemporaryFile() as errors:
+            input_file.write(payload.encode())
+            input_file.seek(0)
+            with subprocess.Popen(command, stdin=input_file, stdout=subprocess.PIPE, stderr=errors,
+                                  text=True, encoding="utf-8") as process:
+                result = None
+                for line in process.stdout:
+                    if line.startswith("progress "):
+                        progress_callback(*json.loads(line[len("progress "):]))
+                    else:
+                        result = line
+                if process.wait() or result is None:
+                    errors.seek(max(0, errors.tell() - 1200))
+                    raise RuntimeError(f"CFIZZ {COMMIT[:7]}: {errors.read().decode(errors='replace')}")
+                return json.loads(result)
+    result = subprocess.run(command,
                             input=payload, text=True, encoding="utf-8", stderr=subprocess.PIPE,
                             stdout=subprocess.PIPE if report else None)
     if result.returncode:

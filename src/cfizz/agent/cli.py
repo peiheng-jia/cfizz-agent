@@ -6,11 +6,12 @@ import argparse
 import importlib
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 from typing import Optional, Sequence
 
-from cfizz import __version__
+from . import API_REVISION, __version__
 
 from .bundled import DEMO_DATA_ROOT, load_demo_spec, resource_checks
 
@@ -64,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
 def check_installation() -> bool:
     """Print an actionable installation report without starting the server."""
     failures: list[str] = []
-    print(f"CFIZZ Agent {__version__} 安装检查")
+    print(f"CFIZZ Agent {__version__} 安装检查 (API {API_REVISION})")
 
     for label, module_name in _REQUIRED_MODULES:
         try:
@@ -72,11 +73,13 @@ def check_installation() -> bool:
         except Exception as exc:  # Import errors can be raised by binary dependencies too.
             failures.append(f"{label}（{module_name}）：{exc}")
 
+    renderer_ok = False
     try:
         from .upstream import configured_root, COMMIT
         if configured_root() is None:
-            failures.append("未找到固定版本 CFIZZ，请运行 cfizz-install-renderer。")
+            failures.append(f"未找到固定版本 CFIZZ {COMMIT[:12]}。")
         else:
+            renderer_ok = True
             print(f"  CFIZZ: {COMMIT[:12]}")
     except (ValueError, OSError) as exc:
         failures.append(str(exc))
@@ -111,6 +114,15 @@ def check_installation() -> bool:
     except Exception as exc:
         failures.append(f"内置 hg38 参考无法读取：{exc}")
 
+    if not renderer_ok or not shutil.which("cfizz-install-renderer"):
+        print("\n升级旧版或缺少命令时，请在已激活的环境中进入 cfizz-agent 仓库根目录，然后运行", file=sys.stderr)
+        if os.getenv("CFIZZ_CANONICAL_ROOT") and not renderer_ok:
+            print("  unset CFIZZ_CANONICAL_ROOT", file=sys.stderr)
+        print('  python -m pip install --upgrade -e ".[agent]"', file=sys.stderr)
+        print("  cfizz-install-renderer", file=sys.stderr)
+        print("  cfizz-agent --check", file=sys.stderr)
+        print("离线已有固定版本源码时，可直接运行", file=sys.stderr)
+        print("  PYTHONPATH=src python -m cfizz.agent.upstream --from-checkout /path/to/cfizz", file=sys.stderr)
     if failures:
         print("\n检查失败：", file=sys.stderr)
         for failure in failures:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cfizz-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "Chromosome Flow Integration with Zone-Terminal Visualization"
 readme = "README.md"
 license = "MIT"
@@ -73,12 +73,10 @@ cfizz-install-renderer = "cfizz.agent.upstream:install"
 
 [tool.setuptools]
 include-package-data = true
-package-dir = {"" = "src"}
-
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["cfizz.agent", "cfizz.agent.*", "cfizz_bridge"]
-exclude = ["examples*", "demo*", "tests*", "scripts*", "docs*", "build*", "dist*", "_*"]
+# Register the subpackage explicitly for editable installs. A plain src/ .pth
+# cannot extend the regular cfizz package already installed by the renderer.
+packages = ["cfizz.agent", "cfizz_bridge"]
+package-dir = {"cfizz.agent" = "src/cfizz/agent", "cfizz_bridge" = "src/cfizz_bridge"}
 
 [tool.setuptools.package-data]
 "cfizz.agent" = [

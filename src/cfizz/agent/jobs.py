@@ -68,6 +68,8 @@ class RenderJob:
     n_files: int = 0
     n_tracks: int = 0
     stage: str = "queued"
+    stage_started_at: Optional[str] = None
+    oe_chrom: str = ""
     progress: int = 0
     estimated_total_seconds: Optional[int] = None
     estimate_source: str = "default"
@@ -85,6 +87,10 @@ class RenderJob:
         elapsed_end = finished or now
         elapsed = max(0, int((elapsed_end - elapsed_origin).total_seconds())) if elapsed_origin else 0
         payload["elapsed_seconds"] = elapsed
+        stage_start = self._parse_time(self.stage_started_at)
+        payload["stage_elapsed_seconds"] = (
+            max(0, int((elapsed_end - stage_start).total_seconds())) if stage_start else 0
+        )
         payload["cancellable"] = self.status in {"queued", "running", "cancelling"}
 
         estimated_total = self.estimated_total_seconds
@@ -94,9 +100,18 @@ class RenderJob:
                 wait + int(estimated_total) if estimated_total is not None else None
             )
         elif self.status in {"running", "cancelling"} and estimated_total is not None:
+            # Use the last completed milestone, never elapsed time alone, to
+            # revise the ETA. A stalled read must not keep moving the deadline.
+            if self.oe_chrom and started and stage_start and 20 < self.progress < 94:
+                revised = round((stage_start - started).total_seconds() * 100 / self.progress)
+                if revised > estimated_total:
+                    estimated_total = revised
+                    payload.update(estimated_total_seconds=revised, estimate_source="milestones")
             remaining = int(estimated_total) - elapsed
             payload["estimated_remaining_seconds"] = remaining if remaining > 0 else None
-            if self.stage in {"loading_renderer", "reading_and_rendering", "running_analysis", "aggregating_contacts"}:
+            if not self.oe_chrom and self.stage in {
+                "loading_renderer", "reading_and_rendering", "running_analysis", "aggregating_contacts"
+            }:
                 time_progress = 20 + int(68 * min(1.0, elapsed / max(1, int(estimated_total))))
                 payload["progress"] = max(int(self.progress), min(88, time_progress))
         else:
@@ -137,6 +152,8 @@ class RenderJobManager:
             figure_type=figure_type,
             spec_hash=spec_digest(spec),
             resolution=(spec.get("analysis") or {}).get("resolution"),
+            oe_chrom=str((spec.get("viewport") or {}).get("chrom") or "")
+            if figure_type in {"compartment", "compartment_multi", "compartment_diff_region"} else "",
             n_files=len(spec.get("data_sources") or []),
             n_tracks=sum(1 for panel in spec.get("panels", []) for layer in panel.get("layers", [])
                          if layer.get("kind") != "hic" and layer.get("visible", True)),
@@ -334,6 +351,8 @@ class RenderJobManager:
     def _set(self, job_id: str, **values: Any) -> None:
         with self._lock:
             job = self._jobs[job_id]
+            if values.get("stage", job.stage) != job.stage:
+                job.stage_started_at = self._now()
             for key, value in values.items():
                 setattr(job, key, value)
 

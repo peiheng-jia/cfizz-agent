@@ -2,6 +2,8 @@
 
 from typing import List
 
+from . import measurement_canvas
+
 
 class GeneRows:
     def _prepare_gtf_layout(self, ax, region):
@@ -23,7 +25,7 @@ class GeneRows:
         row_scale = 2.3
         row_ends: List[float] = []
         prepared_genes = []
-        renderer = ax.figure.canvas.get_renderer()
+        renderer = measurement_canvas(ax.figure).get_renderer()
         axes_width_px = max(1.0, ax.get_window_extent(renderer).width)
         fontstyle = self.config.fontstyle if hasattr(self.config, 'fontstyle') else 'normal'
 

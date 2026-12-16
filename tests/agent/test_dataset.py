@@ -31,6 +31,12 @@ class DatasetDiscoveryTests(unittest.TestCase):
         for mark in ("H3K27ac", "H3K4me3", "H3K27me3"):
             self.assertEqual(_assay(f"sample_{mark.lower()}.bw"), mark)
 
+    def test_original_insulation_and_boundaries_pair_with_hic_sample(self):
+        for sample in ("H1_hESC", "HFFc6"):
+            self.assertEqual(_sample_and_group(f"1_0.{sample}_HiC.10000.insulation", "insulation")[0], sample)
+            self.assertEqual(_sample_and_group(f"2_0.{sample}_HiC.10000.100kb.boundaries", "TAD")[0], sample)
+        self.assertEqual(_sample_and_group("1_0.51_5_1000.10000.insulation", "insulation")[0], "51_5_1000")
+
     def test_loop_filename_sample_identity_strips_hic_resolution_and_role(self):
         self.assertEqual(_sample_and_group("H1_hESC_HiC.10k.loops", "loops")[0], "H1_hESC")
         self.assertEqual(_sample_and_group("HFFc6_HiC.10k.loops", "loops")[0], "HFFc6")

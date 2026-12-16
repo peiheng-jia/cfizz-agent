@@ -10,6 +10,27 @@ from cfizz.agent.jobs import RenderJobManager, RenderOutcome
 
 
 class RenderJobManagerTests(unittest.TestCase):
+    def test_oe_estimate_uses_actual_milestones_and_expires_during_slow_reads(self):
+        from datetime import datetime, timedelta, timezone
+        from cfizz.agent.jobs import RenderJob
+
+        now = datetime.now(timezone.utc)
+        job = RenderJob("id", "sample", "v0001", status="running", stage="reading_oe",
+                        oe_chrom="chr17", progress=26, estimated_total_seconds=30,
+                        started_at=(now - timedelta(seconds=90)).isoformat(),
+                        stage_started_at=(now - timedelta(seconds=85)).isoformat())
+        stalled = job.to_dict()
+        self.assertEqual(stalled["progress"], 26)
+        self.assertGreaterEqual(stalled["stage_elapsed_seconds"], 85)
+        self.assertIsNone(stalled["estimated_remaining_seconds"])
+        job.stage = "computing_expected"
+        job.stage_started_at = now.isoformat()
+        job.progress = 53
+        revised = job.to_dict()
+        self.assertEqual(revised["estimate_source"], "milestones")
+        self.assertGreater(revised["estimated_remaining_seconds"], 0)
+        self.assertEqual(revised["progress"], 53)
+
     def test_submit_binds_metadata_and_snapshot(self):
         from cfizz.agent.jobs import spec_digest
         spec = dict(analysis=dict(resolution="auto"), data_sources=[{"id": "a"}],

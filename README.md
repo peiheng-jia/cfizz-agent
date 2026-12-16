@@ -116,6 +116,21 @@ cfizz-agent --check
 cfizz-agent --data-root /path/to/your/experiment
 ```
 
+#### 从 0.2.0 升级
+
+旧版可编辑安装曾以 `cfizz` 为包名。只更新 Git 工作区会保留旧的依赖和命令入口。先停止正在运行的 Agent，激活原环境，在已更新的 Agent 仓库根目录执行下面的命令。若此前为临时验收设置过 `CFIZZ_CANONICAL_ROOT`，先执行 `unset CFIZZ_CANONICAL_ROOT`。
+
+```bash
+python -m pip install --upgrade -e ".[agent]"
+cfizz-install-renderer
+cfizz-agent --version
+cfizz-agent --check
+```
+
+升级后应看到 `cfizz-agent 0.3.0` 和 `API 19`。重启服务后访问 `/api/health`，核对 `version` 为 `0.3.0`、`api_revision` 为 `19`。沿用原来的 `--runtime-dir` 可打开旧会话。请用 `python -m pip show cfizz-agent` 核对 Agent 的安装路径，`pip show cfizz` 显示的是绘图库版本。
+
+若没有 `cfizz-install-renderer` 命令，先确认当前终端已激活执行安装命令时的环境。已有固定版本源码时可从 Agent 仓库执行 `PYTHONPATH=src python -m cfizz.agent.upstream --from-checkout /path/to/cfizz`。该命令只安装绘图源码，旧版包和命令入口仍需按上面的步骤更新。
+
 #### 固定版本的绘图库
 
 安装 `cfizz-agent` 时，pip 会通过 Git 安装 CFIZZ 提交 `8b2ca00b7fe630bdca2fc81091827a4ec4b5c619`。首次安装需要 Git 和网络。旧版 Agent 曾使用 `cfizz` 作为包名，升级时建议使用新环境，避免旧文件干扰版本校验。安装后执行 `cfizz-agent --check`，绘图时无需联网。
@@ -125,6 +140,8 @@ cfizz-agent --data-root /path/to/your/experiment
 直接从源码运行时，可将 `CFIZZ_CANONICAL_ROOT` 指向包含 `src/cfizz` 的指定版本检出目录，或执行 `PYTHONPATH=src python -m cfizz.agent.upstream --from-checkout /path/to/cfizz` 将该版本安装到当前环境的 `share/cfizz-agent` 目录。已有 Agent 环境也可用 `cfizz-install-renderer` 只拉取绘图源码。
 
 导出的 `render_manifest.json` 中，`renderer.commit` 和 `renderer.callable` 记录实际版本和入口。`entrypoint` 保留旧会话使用的请求名称。
+
+Compartment 在缓存未命中时仅加载目标染色体。Agent 根据每个基因组距离上的有效接触计算期望值，保留固定版本的平衡设置、对角线处理和完整 bin 范围。首次绘图会显示读取、计算、写入和校验进度。后续版本在同一染色体上改变显示区域可复用结果，导出清单中的 `oe_cache` 记录各样本的命中情况和耗时。若共享盘读数慢，可将数据放在本地磁盘并从新路径导入。
 
 | `renderer.name` | 绘图方式 |
 |---|---|

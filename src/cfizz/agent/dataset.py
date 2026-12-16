@@ -405,6 +405,8 @@ def resolve_dataset_query(
     references: ReferenceRegistry,
     gene: Optional[str] = None,
     build: str = "hg38",
+    *,
+    selected_paths: Optional[Iterable[str]] = None,
 ) -> DatasetScan:
     """Apply a gene or region query without rediscovering dataset files.
 
@@ -412,8 +414,11 @@ def resolve_dataset_query(
     the requested viewport.  Keeping that expensive work separate lets the web
     UI preview a different gene/region from an existing scan immediately.
     """
+    # Keep the full picker inventory, but never search a deselected whole-genome
+    # GTF before resolving the same gene against the selected inputs.
+    selection = select_dataset_files(scan, selected_paths) if selected_paths else scan
     reference_files = [
-        item for item in scan.files
+        item for item in selection.files
         if item.role == "gene_annotation" and item.usable
     ]
     annotation_path = _select_annotation(reference_files, gene)
@@ -1231,8 +1236,11 @@ def _sample_and_group(stem: str, assay: Optional[str]) -> tuple[Optional[str], O
             sample = short_numeric_sample.group(1)
         else:
             sample = re.sub(r"^\d+_\d+[._-]", "", stem)
+        # Match the assay suffix on CFIZZ's original insulation/boundary
+        # tables as well as on loop calls (e.g. H1_hESC_HiC.10000.insulation).
         sample = re.sub(
-            r"(?i)(?:[._-]\d+(?:kb|bp)?)*(?:[._-](?:\d+b))?[._-](?:insulation|boundaries|boundary|eigenvector|e1)$",
+            r"(?i)(?:[._-]hic)?(?:[._-]\d+(?:k|kb|bp)?)*(?:[._-]\d+b)?"
+            r"[._-](?:insulation|boundaries|boundary|eigenvector|e1)$",
             "",
             sample,
         )

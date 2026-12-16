@@ -20,6 +20,9 @@ def test_offline_install_is_verified_and_idempotent(tmp_path, monkeypatch):
     (package / "__init__.py").write_text("version = 1\n")
     target = tmp_path / "installed"
     monkeypatch.setattr(upstream, "SOURCE_DIGEST", upstream.digest(src))
+    backup = package / "simple_bak_0702.py"
+    backup.write_text("unused = True\n")
+    assert upstream.verify(src) == src
     monkeypatch.setattr(upstream, "default_root", lambda: target)
     monkeypatch.setattr(sys, "argv", ["install", "--from-checkout", str(src)])
     monkeypatch.delenv("CFIZZ_CANONICAL_ROOT", raising=False)
@@ -28,9 +31,26 @@ def test_offline_install_is_verified_and_idempotent(tmp_path, monkeypatch):
     upstream.install()
     upstream.install()
     assert upstream.configured_root() == target
+    assert not (target / "src/cfizz" / backup.name).exists()
+    (package / "unexpected.py").write_text("extra = True\n")
+    with pytest.raises(ValueError):
+        upstream.verify(src)
     (target / "src/cfizz/__init__.py").write_text("version = 2\n")
     with pytest.raises(ValueError):
         upstream.configured_root()
+
+
+def test_upgrade_help_works_without_an_installed_entry_point(monkeypatch, capsys):
+    from cfizz.agent import cli
+
+    monkeypatch.setattr(upstream, "configured_root", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda cmd: None)
+    monkeypatch.setenv("CFIZZ_CANONICAL_ROOT", "/old/checkout")
+    assert not cli.check_installation()
+    error = capsys.readouterr().err
+    assert "unset CFIZZ_CANONICAL_ROOT" in error
+    assert 'python -m pip install --upgrade -e ".[agent]"' in error
+    assert "python -m cfizz.agent.upstream --from-checkout" in error
 
 
 def test_all_profiles_require_the_same_verified_source(monkeypatch):
@@ -127,17 +147,44 @@ def test_custom_integrated_and_compartment_options_keep_the_pin(monkeypatch):
         assert upstream.select_backend("compartment", spec, args={**args, **overrides}) == root
 
 
-def test_integrated_export_preserves_title_and_requested_files(tmp_path):
+def test_measurement_after_backend_disposes_canvas():
+    from matplotlib.backend_bases import FigureCanvasBase
+    from matplotlib.figure import Figure
+    from cfizz_bridge import measurement_canvas
+
+    fig = Figure()
+    fig.subplots().set_title("After close")
+    FigureCanvasBase(fig)
+    canvas = measurement_canvas(fig)
+    canvas.draw()
+    assert fig.get_tightbbox(canvas.get_renderer()).width > 0
+    assert measurement_canvas(fig) is canvas
+
+
+@pytest.mark.parametrize("kind", ["hic_triangle", "loop_integrated", "loop_integrated_multi"])
+def test_integrated_export_preserves_title_and_requested_files(tmp_path, kind, monkeypatch):
     from cfizz.agent.adapter import GenomeRange
+    monkeypatch.setenv("MPLBACKEND", "svg")
     root = upstream.configured_root()
     if root is None:
         pytest.skip("Install the pinned renderer for export checks")
     demo = Path(__file__).resolve().parents[2] / "demo/data/hiPSC_nor_chr17.mcool"
-    upstream.render(root, "hic_triangle", hics=[dict(file=str(demo), name="Control A")],
+    hics = [dict(file=str(demo), name="Control A")]
+    if kind.startswith("loop"):
+        loops = tmp_path / "event.bedpe"
+        loops.write_text("chr17\t75500000\t75510000\tchr17\t75600000\t75610000\n")
+        hics[0].update(loops_path=str(loops), loop_color="#008877")
+        if kind.endswith("multi"):
+            hics.append(dict(hics[0], name="Control B", flip_vertical=True))
+    upstream.render(root, kind, hics=hics,
                     tracks=[], n_tracks=0, region=GenomeRange("chr17", 75400000, 76340000),
                     output=str(tmp_path / "triangle"), formats=["svg"], resolution=10000, dpi=100)
-    assert list(tmp_path.iterdir()) == [tmp_path / "triangle.svg"]
-    assert "Control A" in (tmp_path / "triangle.svg").read_text()
+    assert list(tmp_path.glob("triangle.*")) == [tmp_path / "triangle.svg"]
+    svg = (tmp_path / "triangle.svg").read_text()
+    for hic in hics:
+        assert hic["name"] in svg
+    if kind.startswith("loop"):
+        assert "#008877" in svg
 
 
 def test_compartment_requires_matching_e1_grid_and_preserves_labels(tmp_path):
@@ -178,7 +225,8 @@ def test_gene_and_grouped_tracks_keep_the_pin(kind, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["tracks_mixed", "tracks_integrated"])
-def test_track_exports_with_gene_rows_and_grouped_axes(kind, tmp_path):
+def test_track_exports_with_gene_rows_and_grouped_axes(kind, tmp_path, monkeypatch):
+    monkeypatch.setenv("MPLBACKEND", "svg")
     import json
     from cfizz.agent.adapter import CfizzRenderAdapter
     from cfizz.agent.figure_spec import FigureSpecValidator

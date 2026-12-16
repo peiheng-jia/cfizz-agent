@@ -67,6 +67,7 @@ def render_tracks(args, *, standalone):
     formats = args.pop("formats")
     if not formats or not set(formats) <= {"png", "svg", "pdf"}:
         raise ValueError("Unsupported track format")
+    from cfizz_bridge import measurement_canvas
     from cfizz_bridge.presentation import apply_font, prepare_tracks, finish_tracks, colorbars
     from contextlib import nullcontext
     tracks = args.get("tracks") or []
@@ -112,8 +113,9 @@ def render_tracks(args, *, standalone):
         if figure is None:
             raise RuntimeError("Upstream track workflow did not create a figure")
         apply_font(figure, size, fonts)
-        figure.canvas.draw()
-        tight = figure.get_tightbbox(figure.canvas.get_renderer())
+        canvas = measurement_canvas(figure)
+        canvas.draw()
+        tight = figure.get_tightbbox(canvas.get_renderer())
         width, height = figure.get_size_inches()
         box = None if preserve else type(figure.bbox_inches).from_extents(
             tight.x0 - 0.1 if tight.x0 < 0 else 0, min(0, tight.y0 - 0.1),
@@ -176,7 +178,8 @@ def render_compartment(args):
         info = json.loads(sidecar.read_text()) if sidecar.is_file() else {}
         last = info.get("end_pos")
         limits.append(last)
-        if last and (info.get("stats") or {}).get("method") == "cooltools.expected_cis":
+        if last and (info.get("complete_bins_only") or
+                     (info.get("stats") or {}).get("method") == "cooltools.expected_cis"):
             end = min(end, last // resolution * resolution)
     if end <= start:
         raise ValueError("No complete O/E bins in the selected interval")
@@ -265,11 +268,15 @@ def main():
         print(json.dumps(signatures))
         return
     if request.get("operation") == "compute_oe":
-        from cfizz.analyze.oe import get_npy_cache_path, load_or_compute_oe_matrix
+        from cfizz_bridge.oe import chromosome_oe
+        output = sys.stdout
+
+        def report(stage, progress):
+            print("progress", json.dumps([stage, progress]), file=output, flush=True)
+
         with redirect_stdout(sys.stderr):
-            load_or_compute_oe_matrix(**args)
-        print(json.dumps(get_npy_cache_path(args["output_dir"], args["sample_name"],
-                                          args["chrom"], args["resolution"])))
+            path = chromosome_oe(**args, report=report)
+        print(json.dumps(path))
         return
     if request["figure_type"] == "tad_insulation":
         render_insulation(args)

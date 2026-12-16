@@ -25,7 +25,7 @@ from fastapi.responses import HTMLResponse, Response, JSONResponse
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from cfizz import __version__
+from . import API_REVISION, __version__
 
 from .bundled import DEMO_DATA_ROOT, RESOURCE_ROOT, load_demo_spec
 from .companions import (
@@ -281,6 +281,7 @@ class WorkspaceService:
         source_paths: Optional[list[str]] = None,
         *,
         gene: Optional[str] = None,
+        selected_paths: Optional[list[str]] = None,
         build: str = "hg38",
         file_overrides: Optional[Dict[str, Dict[str, str]]] = None,
         refresh: bool = False,
@@ -313,7 +314,7 @@ class WorkspaceService:
                 cached = self._dataset_scan_cache.get(key)
                 if cached is not None:
                     self._dataset_scan_cache.move_to_end(key)
-                    return resolve_dataset_query(cached, self.references, gene, build)
+                    break
                 pending = self._dataset_scan_inflight.get(key)
                 if pending is None:
                     pending = threading.Event()
@@ -324,6 +325,9 @@ class WorkspaceService:
             if owner:
                 break
             pending.wait()
+
+        if cached is not None:
+            return resolve_dataset_query(cached, self.references, gene, build, selected_paths=selected_paths)
 
         try:
             scan = _scan_dataset_sources(
@@ -349,7 +353,7 @@ class WorkspaceService:
                     self._dataset_scan_cache.popitem(last=False)
             self._dataset_scan_inflight.pop(key, None)
             pending.set()
-        return resolve_dataset_query(scan, self.references, gene, build)
+        return resolve_dataset_query(scan, self.references, gene, build, selected_paths=selected_paths)
 
     def invalidate_dataset_scan_cache(self, roots: Optional[list[str]] = None) -> None:
         """Invalidate scans after an explicit refresh or a completed upload."""
@@ -800,7 +804,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
 
     @app.get("/api/health")
     async def health():
-        return {"status": "ok", "service": "cfizz-agent", "api_revision": 18}
+        return {"status": "ok", "service": "cfizz-agent", "version": __version__, "api_revision": API_REVISION}
 
     @app.get("/api/planner")
     async def planner_status():
@@ -858,6 +862,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 body.path,
                 body.source_paths,
                 gene=body.gene,
+                selected_paths=body.selected_paths,
                 build=body.reference_build,
                 file_overrides=body.file_overrides,
                 refresh=body.refresh,
@@ -1066,6 +1071,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 body.path,
                 body.source_paths,
                 gene=body.gene,
+                selected_paths=body.selected_paths,
                 build=body.reference_build,
                 file_overrides=body.file_overrides,
                 refresh=body.refresh,
@@ -1330,6 +1336,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                 body.path,
                 body.source_paths,
                 gene=body.gene,
+                selected_paths=body.selected_paths,
                 build=body.reference_build,
                 file_overrides=body.file_overrides,
                 refresh=body.refresh,
@@ -1589,6 +1596,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
                     primary_path,
                     body.source_paths,
                     gene=body.gene,
+                    selected_paths=body.selected_paths,
                     build=body.reference_build,
                     file_overrides=body.file_overrides,
                 )
@@ -3824,11 +3832,7 @@ def _chat_prepare_workflow(
     scan = service.scan_dataset_sources(
         str(root),
         source_paths,
-        # A genomic interval is a viewport request, not a gene lookup.  Only
-        # pass an actual gene symbol to the dataset scanner; otherwise a
-        # string/tuple such as ("chr1", 0, 2_000_000) can be misinterpreted
-        # as a gene query and produce misleading annotation warnings.
-        gene=request.get("gene"), build=reference_build,
+        build=reference_build,
         file_overrides=request.get("file_overrides") if isinstance(request.get("file_overrides"), dict) else {},
     )
     selected_paths = _chat_select_workflow_files(
@@ -3837,6 +3841,7 @@ def _chat_prepare_workflow(
         candidate_paths=list(request.get("candidate_paths") or []),
     )
     selected_scan = select_dataset_files(scan, selected_paths)
+    selected_scan = resolve_dataset_query(selected_scan, service.references, request.get("gene"), reference_build)
     bindings: list[Dict[str, Any]] = []
     pairing = ((item.get("input_contract") or {}).get("pairing") or {})
     if pairing:
@@ -5576,7 +5581,8 @@ def _single_hic_spec(
         "figure_type": figure_type,
         "figure_id": f"{session_id}_figure",
         "title": title or f"{Path(hic_path).stem} {labels[figure_type]}",
-        "data_sources": [{"id": "hic_main", "type": data_type, "path": hic_path, "label": "Hi-C"}],
+        "data_sources": [{"id": "hic_main", "type": data_type, "path": hic_path,
+                          "sample": Path(hic_path).stem, "label": Path(hic_path).stem}],
         "viewport": {
             "chrom": chrom,
             "start": start,
@@ -5593,7 +5599,7 @@ def _single_hic_spec(
                 "id": "hic_main_layer",
                 "kind": "hic",
                 "source_id": "hic_main",
-                "label": "Hi-C",
+                "label": Path(hic_path).stem,
                 "visible": True,
                 "style": {"cmap": "Reds", "triangle_ratio": 0.5, "flip_vertical": False},
             }],

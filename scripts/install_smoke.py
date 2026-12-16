@@ -30,9 +30,14 @@ def _available_port() -> int:
 
 
 def main() -> int:
-    from cfizz.agent import upstream
+    from cfizz.agent import API_REVISION, __version__, upstream
 
     package = distribution("cfizz-agent")
+    if __version__ != package.version or subprocess.check_output(
+        ["cfizz-agent", "--version"], text=True
+    ).strip() != f"cfizz-agent {package.version}":
+        raise RuntimeError("Agent package and CLI versions differ")
+    subprocess.run(["cfizz-install-renderer", "--help"], check=True, stdout=subprocess.DEVNULL)
     bundled = [str(path) for path in package.files if path.parts[0] == "cfizz" and path.parts[1] != "agent"]
     if bundled:
         raise RuntimeError(f"Agent wheel contains upstream files: {bundled[:3]}")
@@ -70,7 +75,10 @@ def main() -> int:
                 if process.poll() is not None:
                     raise RuntimeError("CFIZZ Agent exited before becoming healthy")
                 try:
-                    if _json_request(f"{base_url}/api/health").get("status") == "ok":
+                    health = _json_request(f"{base_url}/api/health")
+                    if health.get("status") == "ok":
+                        if health.get("version") != package.version or health.get("api_revision") != API_REVISION:
+                            raise RuntimeError(f"Unexpected Agent version or API revision: {health}")
                         break
                 except (OSError, URLError, ValueError):
                     time.sleep(0.5)

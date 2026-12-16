@@ -189,6 +189,23 @@ class AdapterTests(unittest.TestCase):
                 self.assertTrue(request.entrypoint.endswith(suffix))
                 self.assertTrue(request.kwargs["source_path"].endswith("hiPSC_nor_chr17.mcool"))
 
+    def test_square_title_uses_sample_or_filename_unless_renamed(self):
+        spec = self.spec
+        spec["figure_type"] = "hic_square"
+        layer = spec["panels"][0]["layers"][0]
+        source = next(item for item in spec["data_sources"] if item["id"] == layer["source_id"])
+        layer["label"] = source["label"] = "Hi-C"
+        source["sample"] = "H1_hESC"
+        with tempfile.TemporaryDirectory() as output_dir:
+            adapter = CfizzRenderAdapter(FigureSpecValidator(), output_dir)
+            def title():
+                return adapter.build_request(spec, inspect_files=False).kwargs["sample_name"]
+            self.assertEqual(title(), "H1_hESC")
+            source.pop("sample")
+            self.assertEqual(title(), Path(source["path"]).stem)
+            layer["label"] = "Control A"
+            self.assertEqual(title(), "Control A")
+
     def test_single_heatmap_registered_scale_options_reach_public_api(self):
         inspector = DataInspector([str(PROJECT_ROOT)])
         validator = FigureSpecValidator(inspector)

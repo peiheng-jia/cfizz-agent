@@ -1136,8 +1136,8 @@ def valid_oe_matrix(path, source, chrom, resolution, balance):
         matrix = cooler.Cooler(uri)
         length = int(matrix.chromsizes[chrom])
         bins = math.ceil(length / resolution)
-        # CFIZZ cooltools O/E drops the final partial bin before computing expected.
-        if (meta.get("stats") or {}).get("method") == "cooltools.expected_cis":
+        # Both the pinned implementation and chromosome-local O/E export complete bins.
+        if meta.get("complete_bins_only") or (meta.get("stats") or {}).get("method") == "cooltools.expected_cis":
             bins = length // resolution
         data = np.load(path, mmap_mode="r", allow_pickle=False)
         return (matrix.binsize == resolution and meta.get("end_pos") == length
