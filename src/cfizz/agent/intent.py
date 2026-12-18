@@ -1030,7 +1030,7 @@ class SimpleIntentInterpreter:
 
     @staticmethod
     def _parse_resolution(text: str) -> Optional[int]:
-        match = re.search(r"(?:分辨率|resolution)\s*(?:改成|设为|到|=|为)?\s*([\d,.]+)\s*([kKmM]?)", text, re.I)
+        match = re.search(r"(?:分辨率|resolution)\s*(?:改成|设为|到|=|为|to\b|of\b)?\s*([\d,.]+)\s*([kKmM]?)", text, re.I)
         if not match:
             return None
         return SimpleIntentInterpreter._scaled_number(match.group(1), match.group(2))

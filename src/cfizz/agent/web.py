@@ -49,6 +49,7 @@ from .dataset import (
     _suggest_workflow_bindings,
     _source_type_supports_role,
 )
+from .creation import creation_request, layout_operations, plan_creation
 from .figure_spec import FigureSpecValidator
 from .figure_types import (
     ARCHIVED_REGION_TYPES,
@@ -281,6 +282,7 @@ class WorkspaceService:
         self.validator = FigureSpecValidator(self.inspector)
         self.planner_registry = build_planner_registry_from_env()
         self.sessions: Dict[str, FigureSession] = {}
+        self.creation_receipts = {}
         self.pending_actions: Dict[str, Dict[str, Any]] = {}
         self.dialogue_history: Dict[str, list[Dict[str, str]]] = {}
         self._lock = threading.RLock()
@@ -397,6 +399,7 @@ class WorkspaceService:
             self.sessions[session_id] = session
             self.store.save(session)
             self.pending_actions.pop(session_id, None)
+            self.creation_receipts.pop(session_id, None)
             return session
 
     def get(self, session_id: str) -> FigureSession:
@@ -411,6 +414,7 @@ class WorkspaceService:
         self.store.save(session)
         # A pending choice belongs to the revision that asked the question.
         self.pending_actions.pop(session.session_id, None)
+        self.creation_receipts.pop(session.session_id, None)
 
     def submit_render(self, session: FigureSession, *, layout_edit: bool = False):
         figure_type = session.current_spec.get("figure_type")
@@ -1700,6 +1704,138 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         service.remember_dialogue(session.session_id, body.message, reply)
         return result
 
+    async def create_in_chat(session, body, fallback):
+        """Use the same input contracts and preview builder as the data panel."""
+        selection = body.dataset_selection
+        english = body.language == "en"
+        sid = session.session_id
+        key = (body.message, body.provider, body.language, selection.model_dump())
+        version = session.current.version_id
+
+        def answer(intent, job=None):
+            service.remember_dialogue(sid, body.message, intent.reply)
+            return {**service.session_payload(session), "intent": intent.to_dict(), "job": job}
+
+        def clarify(en, zh):
+            return answer(IntentResult("clarify", en if english else zh, planner="chat:creation"))
+
+        if body.confirm_scientific_change:
+            with service._lock:
+                pending = service.pending_actions.get(sid, {})
+                if pending.get("creation_key") != key or pending.get("version") != version:
+                    return clarify("The selection or request changed. Submit it again.",
+                                   "数据选择或请求已变更，请重新发送绘图需求。")
+                spec = pending["spec"]
+                check = service.validator.validate(spec, inspect_files=True)
+                if check.errors:
+                    raise ValueError(check.errors[0].message)
+                session.replace_spec(spec, summary=pending["summary"])
+                service.save(session)
+                job = service.submit_render(session).to_dict() if body.render else None
+                result = answer(IntentResult("workflow_apply", pending["summary"], planner=pending["planner"]), job)
+                service.creation_receipts[sid] = (key, session.current.version_id, job, result["intent"])
+                return result
+
+        service.pending_actions.pop(sid, None)
+        paths = [str(service.inspector.resolve_path(p)) for p in selection.selected_paths]
+        if not paths:
+            return clarify("Select the input files in the workspace.", "请在工作区选择用于绘图的文件。")
+        if any(not Path(path).is_file() for path in paths) or len(set(paths)) != len(paths):
+            return clarify("Select distinct, readable files.", "请选择可读取且不重复的文件。")
+        scan = await run_in_threadpool(
+            service.scan_dataset_sources, paths[0], paths[1:], build=selection.reference_build,
+            file_overrides=selection.file_overrides)
+        if len(scan.files) != len(paths) or any(not f.usable for f in scan.files):
+            return clarify("Check the selected input files.", "请检查所选文件的格式和可读性。")
+        planner = service.planner_registry.get(body.provider)
+        plan, route, workspace = await plan_creation(
+            body.message, scan, selection.reference_build, body.language, planner, fallback)
+        if plan is None:
+            return answer(IntentResult("clarify", route, planner="deepseek:creation"))
+        item = FIGURE_TYPE_BY_ID[plan.figure_type]
+        roles = {}
+        for file in scan.files:
+            roles.setdefault(file.role, []).append(file)
+        pairing = item["input_contract"].get("pairing")
+        bindings = []
+        anchors = roles.get("hic", [])
+        if pairing:
+            bindings = _suggest_workflow_bindings(anchors, roles, pairing["companion_roles"])
+            if not anchors or len(bindings) != len(anchors):
+                return clarify("Check sample pairings. A companion file is missing or ambiguous.",
+                               "无法唯一配对，请检查每个样本对应的结果文件。")
+        elif len(anchors) == 1:
+            for role in ("compartment", "loops", "insulation"):
+                if roles.get(role) and not _suggest_workflow_bindings(anchors, roles, [role]):
+                    return clarify("Check the sample identity of the companion file.",
+                                   "请检查结果文件和 Hi-C 文件的样本是否一致。")
+        preview = await create_from_dataset(DatasetSessionBody(
+            session_id=sid, path=paths[0], source_paths=paths[1:], selected_paths=paths,
+            reference_build=selection.reference_build, file_overrides=selection.file_overrides,
+            figure_type=plan.figure_type, resolution=plan.resolution, workflow_bindings=bindings,
+            pairings_confirmed=bool(bindings), preview_only=True, render=False))
+        spec = preview["spec"]
+        region = f"{plan.chrom}:{plan.start:,}-{plan.end:,}"
+        spec["viewport"].update(chrom=plan.chrom, start=plan.start, end=plan.end, focus_label=region)
+        spec.setdefault("metadata", {})["viewport_selection"] = "explicit_user_region"
+        if plan.resolution and spec["analysis"]["resolution"] != plan.resolution:
+            return clarify("Requested resolution does not match the data grid.", "请求的分辨率与数据网格不一致。")
+        if plan.balance is not None:
+            spec["analysis"]["balance"] = plan.balance
+        if plan.formats:
+            spec["export"]["formats"] = plan.formats
+        if plan.edits:
+            edit = _insulation_window_intent(service, spec, plan.edits, body.language)
+            if edit is None:
+                edit = await planner.interpret_async(plan.edits, spec, workspace_context=workspace)
+            if edit.action != "patch" or not edit.patch:
+                return answer(IntentResult("clarify", edit.reply, planner=edit.planner))
+            issue = _check_insulation_window_patch(service, spec, edit.patch)
+            if issue:
+                raise ValueError(issue)
+            staged = FigureSession(sid, spec, validator=service.validator)
+            staged.apply_patch(edit.patch)
+            spec = staged.current_spec
+        operations = layout_operations(body.message, spec, local=route == "rules:creation")
+        if operations:
+            staged = FigureSession(sid, spec, validator=service.validator)
+            staged.apply_patch({"summary": "Layout", "operations": operations})
+            spec = staged.current_spec
+        if (spec["viewport"]["chrom"], spec["viewport"]["start"], spec["viewport"]["end"]) != (
+            plan.chrom, plan.start, plan.end
+        ) or (plan.resolution and spec["analysis"]["resolution"] != plan.resolution):
+            return clarify("A style edit changed the requested region or resolution.",
+                           "样式修改影响了指定区域或分辨率，请分别描述建图和样式要求。")
+        if set(paths) != {s["path"] for s in spec["data_sources"]} or spec["figure_type"] != plan.figure_type:
+            return clarify("Check the files for this plot type.", "请检查所选文件与图型是否匹配。")
+        check = service.validator.validate(spec, inspect_files=True)
+        if check.errors:
+            raise ValueError(check.errors[0].message)
+        sizes = service.references.chromosome_sizes(selection.reference_build)
+        for inspection in check.inspections.values():
+            grid = inspection.metadata.get("chromsizes", {})
+            if not grid:
+                continue
+            if any(size != sizes.setdefault(chrom, size) for chrom, size in grid.items()):
+                return clarify("Check the reference genome and chromosome lengths.", "请核对参考基因组和染色体长度。")
+            if plan.end > grid.get(plan.chrom, 0):
+                return clarify("Region outside the input chromosome.", "区域超过了输入文件的染色体范围。")
+        spec = check.resolved_spec
+        label = next(i["label"] for i in figure_type_catalog(body.language) if i["id"] == plan.figure_type)
+        names = ", ".join(f.name for f in scan.files)
+        summary = f"{label} · {region}"
+        if anchors:
+            summary += f" · {spec['analysis']['resolution']} bp"
+        summary += f"\n{names}\n" + ", ".join(spec["export"]["formats"]).upper()
+        for binding in bindings:
+            companions = ", ".join(Path(v).name for v in binding["companions"].values())
+            summary += f"\n{binding['sample']} → {companions}"
+        if session.current.version_id != version or service.sessions.get(sid) is not session:
+            return clarify("The session changed. Retry.", "当前会话已更改，请重试。")
+        service.pending_actions[sid] = dict(kind="creation", creation_key=key, version=version,
+                                            spec=spec, summary=summary, planner=route)
+        return answer(IntentResult("workflow", summary, requires_confirmation=True, planner=route))
+
     @app.post("/api/sessions/{session_id}/chat")
     async def chat(session_id: str, body: ChatBody):
         session = _session_or_404(service, session_id)
@@ -1722,6 +1858,23 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
             service.remember_dialogue(session_id, body.message, reply)
             return {**service.session_payload(session), "job": None,
                     "intent": IntentResult("clarify", reply, planner="chat:archived-region").to_dict()}
+        # A blank figure has no sources to patch. Resolve the selected inputs
+        # before any viewport, gene or resolution shortcut can consume the turn.
+        if body.dataset_selection and creation_request(body.message) and not SimpleIntentInterpreter._parse_removed_figure_type(body.message):
+            receipt = service.creation_receipts.get(session_id)
+            if receipt and body.confirm_scientific_change:
+                key, version, job, applied = receipt
+                if version == session.current.version_id and key == (body.message, body.provider, body.language, body.dataset_selection.model_dump()):
+                    return {**service.session_payload(session), "intent": applied, "job": job}
+            if session.current_spec.get("metadata", {}).get("draft"):
+                try:
+                    return await create_in_chat(session, body, requested_type)
+                except (HTTPException, ValueError, OSError) as exc:
+                    detail = str(exc.detail if isinstance(exc, HTTPException) else exc)
+                    reply = english_message(detail) if body.language == "en" else detail
+                    service.remember_dialogue(session_id, body.message, reply)
+                    return {**service.session_payload(session), "job": None,
+                            "intent": IntentResult("clarify", reply, planner="chat:creation").to_dict()}
         if change_region and current_type == "tad_multi":
             intent = _adjacent_region_edit(service, session, body.language)
         else:

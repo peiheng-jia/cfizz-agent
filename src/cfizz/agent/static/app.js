@@ -472,7 +472,8 @@ function plannerRouteLabel(planner) {
   if (planner.startsWith('reference:')) return state.language === 'en' ? 'Reference database' : '参考数据库';
   if (planner.startsWith('data:')) return state.language === 'en' ? 'Local data' : '本地数据';
   if (planner.startsWith('ui:')) return state.language === 'en' ? 'Direct action' : '界面操作';
-  if (planner === 'rules') return t('localRules');
+  if (planner === 'rules' || planner.startsWith('rules:')) return t('localRules');
+  if (planner.startsWith('chat:')) return state.language === 'en' ? 'Workflow' : '绘图流程';
   if (planner.startsWith('system:')) return state.language === 'en' ? 'System' : '系统';
   return planner.includes(':') ? 'AI' : '';
 }
@@ -2495,7 +2496,7 @@ async function importLocalDataset(fileList, selectionMode='files') {
     }
     setLocalUploadProgress(t('uploadScanning'), t('localUploadSelection', entries.length, formatUploadBytes(totalBytes)), totalBytes || 1, totalBytes || 1);
     const completed = await api(`/api/datasets/uploads/${encodeURIComponent(state.sessionId)}/${encodeURIComponent(uploadId)}/complete`, {method:'POST'});
-    await scanDatasetPath(completed.path, {sourceLabel});
+    await scanDatasetPath(completed.path, {sourceLabel, selectFiles:selectionMode === 'files'});
     setLocalUploadProgress(t('localUploadComplete', completed.file_count), skipped ? t('localUploadSkipped', skipped) : sourceLabel, totalBytes || 1, totalBytes || 1);
   } catch (error) {
     setLocalUploadProgress(state.language === 'en' ? 'Upload failed' : '本机数据上传失败', error.message, 0, totalBytes, true);
@@ -3443,8 +3444,8 @@ function renderCombinedDatasetWorkspace(focusedSource=null, fillMinimum=false) {
     const summary = document.createElement('strong'); summary.textContent = scan.summary;
     $('datasetSummary').appendChild(summary);
     $('workflowActionHint').textContent = state.language === 'en'
-      ? 'Files detected. Choose a figure type above; workflows stay disabled until their required inputs are present. Upload supporting files below when needed.'
-      : '文件已识别。请在上方选择图类型；下方工作流会在依赖齐全后启用，缺少文件时可从下方上传补充。';
+      ? 'Select files and describe your plot in chat, or choose a figure type above.'
+      : '选好文件后，可直接在对话中描述要画的图，也可以在上方选择图类型。';
     $('workflowActionHint').hidden = false;
     const selectedPaths = sources.flatMap(source => Array.isArray(source.selectedPaths) ? source.selectedPaths : []);
     renderDatasetFiles(scan, selectedPaths, fillMinimum);
@@ -3832,6 +3833,14 @@ async function scanDatasetPath(path, options={}) {
     state.datasetSources.splice(Math.min(previousIndex, state.datasetSources.length), 0, source);
     state.pendingDatasetPath = null;
     state.pendingDatasetOptions = null;
+    // An explicit file upload or single-file path is already a user selection.
+    // A directory import remains a pool from which the user chooses inputs.
+    if (!refreshed && isDraftSession() && (options.selectFiles || (
+      scan.files.length === 1 && datasetPathKey(scan.files[0].path) === canonicalKey
+    ))) {
+      const chosen = scan.files.filter(file => file.usable && contextFileIsSelectable(file));
+      state.contextSelectedPaths = [...new Set([...(state.contextSelectedPaths || []), ...chosen.map(file => file.path)])];
+    }
     displayDatasetSource(source, false, !refreshed);
     updateDatasetRegionControl();
     requestAnimationFrame(() => $('datasetSourceShelf')?.scrollIntoView({block:'nearest'}));
@@ -4061,7 +4070,10 @@ $('chatForm').addEventListener('submit', async (event) => {
     const datasetSelection = datasetSelectionForChat();
     let payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,language:state.language,workspace_context:workspaceContext,dataset_selection:datasetSelection})});
     if(payload.intent.requires_confirmation && !payload.job) {
-      const accepted=window.confirm(`${payload.intent.reply}\n\n${state.language === 'en' ? 'This changes a scientific parameter. Continue?' : '这是科学参数修改，是否继续？'}`);
+      const prompt = payload.intent.action === 'workflow'
+        ? (state.language === 'en' ? 'Check the files, pairings and settings. Create this figure?' : '请核对文件、样本配对和绘图参数。确认生成这张图？')
+        : (state.language === 'en' ? 'This changes a scientific parameter. Continue?' : '这是科学参数修改，是否继续？');
+      const accepted=window.confirm(`${payload.intent.reply}\n\n${prompt}`);
       if(accepted) payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,language:state.language,workspace_context:workspaceContext,dataset_selection:datasetSelection,confirm_scientific_change:true})});
       else { addMessage('assistant',state.language === 'en' ? 'Change cancelled.' : '已取消修改。'); return; }
     }
