@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CFIZZ Agent</title>
     <link rel="icon" type="image/png" href="/assets/cfizz-brand-mark.png?v=1">
-    <link rel="stylesheet" href="/assets/app.css?v=63">
+    <link rel="stylesheet" href="/assets/app.css?v=64">
 </head>
 <body>
   <main class="workspace">
@@ -57,6 +57,13 @@
                     </div>
                     <small id="apiConfigStatus" data-i18n="keySecretHint">密钥仅保存在内存，服务重启后清除。</small>
                   </form>
+                </details>
+                <details class="api-config" id="usagePanel">
+                  <summary class="api-config-title"><strong data-i18n="usageTitle">本会话 Token 用量</strong></summary>
+                  <div class="usage-body">
+                    <div id="usageDetails" aria-live="polite"></div>
+                    <a id="usageDownload" data-i18n="usageDownload" download hidden>导出本会话 CSV</a>
+                  </div>
                 </details>
               </div>
             </div>
@@ -363,6 +370,6 @@
         <button type="submit" class="primary" id="applyOverlays" disabled></button>
       </form>
     </dialog>
-    <script src="/assets/app.js?v=108"></script>
+    <script src="/assets/app.js?v=109"></script>
 </body>
 </html>

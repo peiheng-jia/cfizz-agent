@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .figure_types import figure_type_catalog, READY_FIGURE_TYPE_IDS
 from .intent import SimpleIntentInterpreter, _COLOR_WORDS
 from .parameters import ParameterCatalog, ParameterEdit
+from .usage import llm_attempt
 from .planner import DeepSeekPlanner, public_dialogue_text, public_workspace_context
 
 
@@ -95,11 +96,13 @@ async def plan_creation(message, scan, build, language, planner, fallback):
             "Exclude coordinates, resolution, balance, total page width, DPI and export formats from edits."
         )
         try:
-            response = await ai.client.chat.completions.create(
-                model=ai.model, response_format={"type": "json_object"},
-                messages=[{"role": "system", "content": system},
-                          {"role": "user", "content": json.dumps(
-                              {"request": public_dialogue_text(message), "workspace": workspace})}])
+            with llm_attempt(ai) as call:
+                response = await ai.client.chat.completions.create(
+                    model=ai.model, response_format={"type": "json_object"},
+                    messages=[{"role": "system", "content": system},
+                              {"role": "user", "content": json.dumps(
+                                  {"request": public_dialogue_text(message), "workspace": workspace})}])
+                call["response"] = response
             data = json.loads(response.choices[0].message.content)
             if isinstance(data, dict) and data.get("clarify"):
                 return None, str(data["clarify"]), workspace

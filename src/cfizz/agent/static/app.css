@@ -1774,3 +1774,9 @@ body { font-size: 14px; line-height: 1.45; }
 .context-pairing div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .context-pairing button { padding: 7px 10px; border-radius: 7px; font-size: 12px; }
 #editPairing { border: 1px solid var(--line); background: #fff; }
+
+.message-usage { display:block; margin-top:8px; padding-top:6px; border-top:1px solid var(--line); color:var(--muted); font-size:11px; line-height:1.55; font-variant-numeric:tabular-nums; }
+.usage-body { padding:0 12px 12px; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+#usageDetails { display:grid; gap:6px; color:var(--muted); font-variant-numeric:tabular-nums; }
+#usageDetails strong { color:var(--ink); margin-top:4px; }
+#usageDownload:not([hidden]) { display:inline-block; margin-top:12px; color:var(--green-dark); font-weight:600; }

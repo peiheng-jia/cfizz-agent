@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .capabilities import CapabilityCall, CapabilityRegistry
 from .intent import IntentResult, SimpleIntentInterpreter
+from .usage import current_turn, llm_attempt
 from .parameters import ParameterCatalog, ParameterEdit
 from .figure_types import FIGURE_TYPE_BY_ID, figure_type_catalog, function_catalog
 
@@ -173,27 +174,35 @@ class OpenAIPlanner:
         self.client = client
 
     def interpret(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
-        response = self._request(message, spec, history=history, workspace_context=workspace_context)
-        if inspect.isawaitable(response):
-            raise RuntimeError("异步 OpenAI 客户端需要调用 interpret_async。")
+        with llm_attempt(self, repair=False) as call:
+            response = self._request(message, spec, history=history, workspace_context=workspace_context)
+            if inspect.isawaitable(response):
+                raise RuntimeError("异步 OpenAI 客户端需要调用 interpret_async。")
+            call["response"] = response
         try:
             return self._compile_response(response, spec, workspace_context=workspace_context)
         except ValueError as exc:
-            repaired = self._request(message, spec, history=history, workspace_context=workspace_context, validation_feedback=_repair_feedback(exc))
-            if inspect.isawaitable(repaired):
-                raise RuntimeError("异步 OpenAI 客户端需要调用 interpret_async。")
+            with llm_attempt(self, repair=True) as call:
+                repaired = self._request(message, spec, history=history, workspace_context=workspace_context, validation_feedback=_repair_feedback(exc))
+                if inspect.isawaitable(repaired):
+                    raise RuntimeError("异步 OpenAI 客户端需要调用 interpret_async。")
+                call["response"] = repaired
             return self._compile_response(repaired, spec, workspace_context=workspace_context)
 
     async def interpret_async(self, message: str, spec: Dict[str, Any], history: Optional[List[Dict[str, str]]] = None, workspace_context: Optional[Dict[str, Any]] = None) -> IntentResult:
-        response = self._request(message, spec, history=history, workspace_context=workspace_context)
-        if inspect.isawaitable(response):
-            response = await response
+        with llm_attempt(self, repair=False) as call:
+            response = self._request(message, spec, history=history, workspace_context=workspace_context)
+            if inspect.isawaitable(response):
+                response = await response
+            call["response"] = response
         try:
             return self._compile_response(response, spec, workspace_context=workspace_context)
         except ValueError as exc:
-            repaired = self._request(message, spec, history=history, workspace_context=workspace_context, validation_feedback=_repair_feedback(exc))
-            if inspect.isawaitable(repaired):
-                repaired = await repaired
+            with llm_attempt(self, repair=True) as call:
+                repaired = self._request(message, spec, history=history, workspace_context=workspace_context, validation_feedback=_repair_feedback(exc))
+                if inspect.isawaitable(repaired):
+                    repaired = await repaired
+                call["response"] = repaired
             return self._compile_response(repaired, spec, workspace_context=workspace_context)
 
     def _request(
@@ -448,7 +457,9 @@ class RuleFirstPlanner:
         status = self.ai_planner.status()
         provider = PlannerRegistry.LABELS.get(str(status.get("provider")), str(status.get("provider") or "AI"))
         reason = _planner_failure_reason(exc)
-        log.warning("%s planner fallback (%s): %s", provider, type(exc).__name__, str(exc)[:500])
+        log.warning("%s planner fallback (%s)", provider, type(exc).__name__)
+        if current_turn() is not None:
+            current_turn()["fallback_to_local"] = True
         if (workspace_context or {}).get("language") == "en":
             reply = (local.reply if not re.search(r"[\u3400-\u9fff]", local.reply) else "The local rules handled this request." if local.action != "clarify" else "Please clarify this request.")
             reply += f" ({provider} was unavailable; local rules were used.)"

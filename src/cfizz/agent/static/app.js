@@ -250,6 +250,7 @@ function requireValidDatasetRegion() {
 const messages = {
   'zh-CN': {
     historyLanguageNote:'语言已切换；之前的对话保持原来的语言。',
+    usageTitle:'本会话 Token 用量', usageDownload:'导出本会话 CSV',
     publicationPreset:'出版版式', publicationPresetApplied:'已应用当前图支持的出版版式参数。',
     layoutSettings:'版式与比较', comparisonPreset:'比较预设', loopPreset:'Loop 预设',
     ariaWorkspace:'工作区', ariaPlanner:'选择对话理解 API', ariaProvider:'要配置的 API', ariaModel:'模型名称', ariaRegionMode:'绘图区域选择方式', ariaReference:'参考注释来源', ariaFigureAvailability:'图形可用状态', ariaFigureType:'选择图类型', ariaBasicFigures:'选择基础图形', ariaResolution:'选择共同分辨率', ariaRenderProgress:'预计绘图进度', ariaCloseHistory:'关闭历史版本', ariaFileCategories:'文件分类', ariaFileList:'文件列表',
@@ -273,6 +274,7 @@ const messages = {
   },
   en: {
     historyLanguageNote:'Language changed. Earlier chat messages remain in their original language.',
+    usageTitle:'Session token usage', usageDownload:'Export session CSV',
     publicationPreset:'Publication preset', publicationPresetApplied:'Applied the publication settings supported by this figure.',
     layoutSettings:'Layout and comparison', comparisonPreset:'Comparison preset', loopPreset:'Loop preset',
     ariaWorkspace:'Workspace', ariaPlanner:'Choose chat interpretation API', ariaProvider:'API provider to configure', ariaModel:'Model name', ariaRegionMode:'Figure region mode', ariaReference:'Reference annotation source', ariaFigureAvailability:'Figure availability', ariaFigureType:'Choose figure type', ariaBasicFigures:'Choose a basic figure', ariaResolution:'Choose shared resolution', ariaRenderProgress:'Estimated rendering progress', ariaCloseHistory:'Close version history', ariaFileCategories:'File categories', ariaFileList:'File list',
@@ -477,7 +479,63 @@ function plannerRouteLabel(planner) {
   if (planner.startsWith('system:')) return state.language === 'en' ? 'System' : '系统';
   return planner.includes(':') ? 'AI' : '';
 }
-function addMessage(role, text, planner='') {
+function usageText(usage) {
+  const en = state.language === 'en';
+  const number = value => value == null ? '—' : value.toLocaleString();
+  if (!usage.used_ai && !usage.api_calls) return (en ? 'Local' : '本地操作') + ' · 0 tokens';
+  const provider = {deepseek:'DeepSeek', openai:'OpenAI'}[usage.provider] || usage.provider || '';
+  const label = [provider, usage.model].filter(Boolean).join(' · ');
+  const parts = [];
+  if (label) parts.push(label);
+  if (usage.usage_available) {
+    parts.push(number(usage.total_tokens) + ' tokens');
+    parts.push((en ? 'Input ' : '输入 ') + number(usage.prompt_tokens));
+    parts.push((en ? 'Output ' : '输出 ') + number(usage.completion_tokens));
+    if (usage.cached_tokens != null) parts.push((en ? 'Cached ' : '缓存 ') + number(usage.cached_tokens));
+    if (!usage.usage_complete) parts.push(en ? 'Partial usage' : '用量不完整');
+  } else parts.push(en ? 'Usage unavailable' : '未返回用量');
+  if (usage.api_calls > 1) parts.push(usage.api_calls + (en ? ' calls' : ' 次调用'));
+  if (usage.fallback_to_local) parts.push(en ? 'Local fallback' : '已回退本地');
+  return parts.join(' · ');
+}
+
+async function loadSessionUsage() {
+  const sid = state.sessionId;
+  const en = state.language === 'en';
+  const panel = $('usageDetails');
+  const link = $('usageDownload');
+  link.hidden = true;
+  panel.textContent = en ? 'Loading…' : '读取中…';
+  if (!sid) { panel.textContent = en ? 'No session' : '暂无会话'; return; }
+  try {
+    const data = await api('/api/sessions/' + encodeURIComponent(sid) + '/usage');
+    if (state.sessionId !== sid) return;
+    panel.replaceChildren();
+    function line(text, tag='div') {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      panel.appendChild(node);
+    }
+    line(usageText(data.totals), 'strong');
+    for (const row of data.by_model) {
+      if (row.model) line(usageText(row));
+    }
+    line(en ? 'Recent actions' : '最近操作', 'strong');
+    const labels = {chat_edit:'对话', new_figure:'新建图', blank:'空白会话', demo:'示例', ui_patch:'参数调整',
+      ui_parameter:'参数调整', render:'渲染', restore:'恢复版本', undo:'撤销', redo:'重做', workflow:'绘图流程',
+      overlays:'叠加', add_tracks:'添加轨道', upload:'上传', export:'导出', scan:'扫描文件', authorize:'授权数据源', cancel:'取消', create_session:'创建会话'};
+    for (const row of data.turns.slice(-5).reverse()) {
+      const kind = en ? row.operation_kind.replaceAll('_',' ') : labels[row.operation_kind] || row.operation_kind;
+      line(row.timestamp_start.slice(11,19) + ' · ' + kind + ' · ' + usageText(row));
+    }
+    link.href = '/api/usage/export.csv?session_id=' + encodeURIComponent(sid);
+    link.hidden = false;
+  } catch (_) {
+    panel.textContent = en ? 'Usage unavailable' : '暂时无法读取用量';
+  }
+}
+
+function addMessage(role, text, planner='', usage=[]) {
   const item = document.createElement('article');
   item.className = `message ${role}`;
   item.innerHTML = `<span>${role === 'user' ? 'You' : role === 'system' ? 'Workspace update' : 'Agent'}</span><p></p>`;
@@ -500,6 +558,12 @@ function addMessage(role, text, planner='') {
         : (expanded ? '收起回复' : '展开完整回复');
     });
     item.appendChild(toggle);
+  }
+  for (const row of usage.filter(Boolean)) {
+    const detail = document.createElement('small');
+    detail.className = 'message-usage';
+    detail.textContent = usageText(row);
+    item.appendChild(detail);
   }
   $('messages').appendChild(item);
   $('messages').scrollTop = $('messages').scrollHeight;
@@ -2648,9 +2712,9 @@ function displayArtifacts(current, urls, url=null) {
   $('canvas').classList.toggle('empty', !preview);
   $('previewQuality').textContent = preview ? `${t(png ? 'rasterPreview' : 'vectorPreview')} · ${current.version_id}` : '';
   $('previewQuality').hidden = !preview;
-  if (svg) { $('svgDownload').href=svg; $('svgDownload').classList.remove('disabled'); }
-  if (png) { $('pngDownload').href=png; $('pngDownload').classList.remove('disabled'); }
-  if (pdf) { $('pdfDownload').href=pdf; $('pdfDownload').classList.remove('disabled'); }
+  if (svg) { $('svgDownload').href=svg + '?download=true'; $('svgDownload').classList.remove('disabled'); }
+  if (png) { $('pngDownload').href=png + '?download=true'; $('pngDownload').classList.remove('disabled'); }
+  if (pdf) { $('pdfDownload').href=pdf + '?download=true'; $('pdfDownload').classList.remove('disabled'); }
 }
 
 async function watchJob(job, showAxisRanges = false) {
@@ -2790,7 +2854,13 @@ $('localDatasetFolder').addEventListener('change', async event => {
   await importLocalDataset(input.files, 'folder');
   input.value = '';
 });
-$('openApiDialog').addEventListener('click', () => openDialog('apiDialog', 'plannerSelect'));
+$('usagePanel').addEventListener('toggle', () => {
+  if ($('usagePanel').open) loadSessionUsage();
+});
+$('openApiDialog').addEventListener('click', () => {
+  openDialog('apiDialog', 'plannerSelect');
+  if ($('usagePanel').open) loadSessionUsage();
+});
 $('openFigureTypeDialog').addEventListener('click', () => {
   updateWorkflowReadiness();
   openDialog('figureTypeDialog');
@@ -3807,7 +3877,7 @@ async function scanDatasetPath(path, options={}) {
   $('buildDataset').disabled = true;
   try {
     const scan = await api('/api/datasets/scan', {
-      method:'POST', body:JSON.stringify({path, gene, reference_build:referenceBuild, file_overrides:overrides, refresh:Boolean(options.refresh)})
+      method:'POST', body:JSON.stringify({session_id:state.sessionId, path, gene, reference_build:referenceBuild, file_overrides:overrides, refresh:Boolean(options.refresh)})
     });
     const canonicalKey = datasetPathKey(scan.root || path);
     const saved = state.datasetSources.find(source => source.key === canonicalKey) || existing;
@@ -3882,7 +3952,7 @@ $('authorizeDataset').addEventListener('click', async () => {
     button.disabled = true;
     button.textContent = t('authorizing');
     setStatus(t('authorizing'), 'checking');
-    await api('/api/datasets/authorize', {method:'POST', body:JSON.stringify({path})});
+    await api('/api/datasets/authorize', {method:'POST', body:JSON.stringify({path,session_id:state.sessionId})});
     await scanDatasetPath(path, options);
   } catch(error) {
     showDatasetAuthorization(path, error.message, true);
@@ -3946,7 +4016,7 @@ $('datasetUploadInput').addEventListener('change', async event => {
     for (const file of files) {
       const response = await fetch('/api/datasets/upload', {
         method:'POST',
-        headers:{'x-filename':encodeURIComponent(file.name), 'x-target-path':encodeURIComponent(scanned.path)},
+        headers:{'x-session-id':state.sessionId || '', 'x-filename':encodeURIComponent(file.name), 'x-target-path':encodeURIComponent(scanned.path)},
         body:file,
       });
       let payload = null;
@@ -4069,15 +4139,17 @@ $('chatForm').addEventListener('submit', async (event) => {
     const workspaceContext = workspaceContextForChat();
     const datasetSelection = datasetSelectionForChat();
     let payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,language:state.language,workspace_context:workspaceContext,dataset_selection:datasetSelection})});
+    const usage = [payload.usage];
     if(payload.intent.requires_confirmation && !payload.job) {
       const prompt = payload.intent.action === 'workflow'
         ? (state.language === 'en' ? 'Check the files, pairings and settings. Create this figure?' : '请核对文件、样本配对和绘图参数。确认生成这张图？')
         : (state.language === 'en' ? 'This changes a scientific parameter. Continue?' : '这是科学参数修改，是否继续？');
       const accepted=window.confirm(`${payload.intent.reply}\n\n${prompt}`);
       if(accepted) payload=await api(`/api/sessions/${state.sessionId}/chat`, {method:'POST',body:JSON.stringify({message,provider:state.provider,language:state.language,workspace_context:workspaceContext,dataset_selection:datasetSelection,confirm_scientific_change:true})});
-      else { addMessage('assistant',state.language === 'en' ? 'Change cancelled.' : '已取消修改。'); return; }
+      else { addMessage('assistant',state.language === 'en' ? 'Change cancelled.' : '已取消修改。', payload.intent.planner, usage); return; }
+      if (payload.usage?.used_ai) usage.push(payload.usage);
     }
-    addMessage('assistant',payload.intent.reply,payload.intent.planner); updateSession(payload);
+    addMessage('assistant',payload.intent.reply,payload.intent.planner,usage); updateSession(payload);
     const axisEdit = payload.intent.patch?.operations?.some(op => op.field === 'style.y_scale_group');
     watchJob(payload.job, axisEdit || /y\s*[- ]?(轴|axis)|纵轴/i.test(message));
   } catch(error) { addMessage('assistant',error.message, 'system:chat'); }

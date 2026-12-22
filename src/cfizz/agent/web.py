@@ -6,6 +6,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
+from functools import wraps
 import json
 import inspect
 import os
@@ -20,7 +21,7 @@ import uuid
 from typing import Any, Dict, Literal, Optional
 from urllib.parse import unquote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Query, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, JSONResponse
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
@@ -79,6 +80,7 @@ from .parameters import (
 )
 from .references import ReferenceRegistry, normalize_chromosome
 from .session import FigureSession, FileFigureSessionStore
+from .usage import UsageRecorder, aggregate, current_turn, export_csv, grouped, usage_turn_context
 
 
 DATASET_UPLOAD_SUFFIXES = {
@@ -189,6 +191,7 @@ class PlannerConfigBody(BaseModel):
 
 
 class DatasetScanBody(BaseModel):
+    session_id: Optional[str] = None
     path: str = Field(min_length=1)
     source_paths: list[str] = Field(default_factory=list)
     gene: Optional[str] = Field(default=None, max_length=120)
@@ -199,6 +202,7 @@ class DatasetScanBody(BaseModel):
 
 
 class DatasetAuthorizeBody(BaseModel):
+    session_id: Optional[str] = None
     path: str = Field(min_length=1)
 
 
@@ -772,6 +776,65 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
     app = FastAPI(title="CFIZZ Agent", version=__version__, lifespan=lifespan)
     app.state.workspace = service
 
+    usage = UsageRecorder(runtime)
+
+    def record_operation(kind):
+        def decorate(endpoint):
+            @wraps(endpoint)
+            async def tracked(*args, **kwargs):
+                # Internal preview calls belong to the outer chat turn.
+                if current_turn() is not None:
+                    return await endpoint(*args, **kwargs)
+                body = kwargs.get("body")
+                if getattr(body, "preview_only", False):
+                    return await endpoint(*args, **kwargs)
+                sid = kwargs.get("session_id") or getattr(body, "session_id", None) or ""
+                if kind == "upload" and kwargs.get("request"):
+                    sid = kwargs["request"].headers.get("x-session-id", "")
+                if kind == "cancel":
+                    try:
+                        sid = service.jobs.get(kwargs["job_id"]).session_id
+                    except KeyError:
+                        pass
+                session = service.sessions.get(sid)
+                version = session.current.version_id if session else None
+                with usage_turn_context(usage, sid, kind, version, getattr(body, "message", None)) as turn:
+                    result = await endpoint(*args, **kwargs)
+                    if isinstance(result, dict):
+                        intent = result.get("intent") or {}
+                        job = result.get("job") or {}
+                        turn.update(version_after=result.get("version_id", turn["version_before"]),
+                                    job_id=job.get("job_id", result.get("job_id")),
+                                    intent_action=intent.get("action", kind), reply=intent.get("reply"),
+                                    planner_final=intent.get("planner", "local"))
+                if kind == "chat_edit" and isinstance(result, dict):
+                    result["usage"] = {k: v for k, v in turn.items() if k not in ("message", "reply")}
+                return result
+            return tracked
+        return decorate
+
+    @app.get("/api/sessions/{session_id}/usage")
+    def session_usage(session_id: str):
+        turns, bad_turns = usage.read("turns", session_id)
+        attempts, bad_calls = usage.read("attempts", session_id)
+        return dict(session_id=session_id, turns=turns, attempts=attempts, totals=aggregate(turns),
+                    by_model=grouped(turns, "model"), skipped_lines=bad_turns + bad_calls)
+
+    @app.get("/api/usage/summary")
+    def usage_summary(session_id: Optional[str] = None, provider: Optional[str] = None,
+                      start: Optional[str] = Query(None, alias="from"), to: Optional[str] = None):
+        rows, bad = usage.read("turns", session_id, start, to, provider)
+        return dict(totals=aggregate(rows), skipped_lines=bad,
+                    **{"by_" + field: grouped(rows, field)
+                       for field in ("session_id", "date", "model", "provider", "operation_kind")})
+
+    @app.get("/api/usage/export.csv")
+    def usage_export(session_id: Optional[str] = None, provider: Optional[str] = None,
+                     start: Optional[str] = Query(None, alias="from"), to: Optional[str] = None):
+        rows, _ = usage.read("turns", session_id, start, to, provider)
+        return Response(export_csv(rows), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="token-usage.csv"'})
+
     @app.middleware("http")
     async def localize_api_diagnostics(request: Request, call_next):
         response = await call_next(request)
@@ -822,7 +885,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return Response((static_root / asset_name).read_bytes(), media_type=allowed[asset_name])
 
     @app.get("/artifacts/{artifact_path:path}", include_in_schema=False)
-    async def artifact(artifact_path: str):
+    async def artifact(artifact_path: str, download: bool = False):
         resolved = (service.artifact_root / artifact_path).resolve()
         try:
             resolved.relative_to(service.artifact_root)
@@ -833,6 +896,11 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         if resolved.stat().st_size > 100 * 1024 * 1024:
             raise HTTPException(413, "该产物过大，请通过文件系统直接导出。")
         media_type = {".png": "image/png", ".svg": "image/svg+xml", ".pdf": "application/pdf"}[resolved.suffix.lower()]
+        parts = resolved.relative_to(service.artifact_root).parts
+        if download and len(parts) >= 3:
+            with usage_turn_context(usage, parts[0], "export", parts[1]) as turn:
+                turn["intent_action"] = resolved.suffix[1:].lower()
+                return Response(resolved.read_bytes(), media_type=media_type)
         return Response(resolved.read_bytes(), media_type=media_type)
 
     @app.get("/api/health")
@@ -888,6 +956,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return {"references": service.references.catalog()}
 
     @app.post("/api/datasets/scan")
+    @record_operation("scan")
     async def scan_data_directory(body: DatasetScanBody):
         try:
             scan = await run_in_threadpool(
@@ -905,6 +974,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return scan.to_dict()
 
     @app.post("/api/datasets/authorize")
+    @record_operation("authorize")
     async def authorize_data_directory(body: DatasetAuthorizeBody):
         try:
             requested = service.inspector.platform_path(body.path).expanduser()
@@ -914,6 +984,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return {"authorized_root": str(authorized), "message": "目录已授权给当前服务进程，可重新扫描。"}
 
     @app.post("/api/datasets/upload")
+    @record_operation("upload")
     async def upload_dataset_file(request: Request):
         """Save a browser-selected companion file into the scanned data folder.
 
@@ -1069,6 +1140,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         }
 
     @app.post("/api/datasets/uploads/{session_id}/{upload_id}/complete")
+    @record_operation("upload")
     async def complete_local_dataset_upload(session_id: str, upload_id: str):
         try:
             batch_root = _local_upload_batch_root(service, session_id, upload_id)
@@ -1097,6 +1169,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         }
 
     @app.post("/api/sessions/from-dataset")
+    @record_operation("new_figure")
     async def create_from_dataset(body: DatasetSessionBody):
         if body.figure_type in ARCHIVED_REGION_TYPES:
             raise HTTPException(410, _archived_region_reply(body.figure_type))
@@ -1268,6 +1341,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         raise HTTPException(410, "差异区域图暂未开放。可以使用普通多样本对比查看所选区域。")
 
     @app.post("/api/sessions/{session_id}/overlays")
+    @record_operation("overlays")
     async def add_overlays(session_id: str, body: OverlaySelection):
         session = _session_or_404(service, session_id)
         try:
@@ -1289,6 +1363,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
             raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/sessions/{session_id}/tracks/from-dataset")
+    @record_operation("add_tracks")
     async def add_tracks_from_dataset(session_id: str, body: DatasetScanBody):
         session = _session_or_404(service, session_id)
         current_figure_type = session.current_spec.get("figure_type")
@@ -1338,6 +1413,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         }
 
     @app.post("/api/sessions")
+    @record_operation("create_session")
     async def create_session(body: CreateSessionBody):
         try:
             session = service.create(body.session_id, body.spec)
@@ -1346,6 +1422,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return service.session_payload(session)
 
     @app.post("/api/sessions/demo")
+    @record_operation("demo")
     async def create_demo(body: DemoSessionBody):
         try:
             spec = load_demo_spec()
@@ -1356,6 +1433,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return {**service.session_payload(session), "job": job.to_dict()}
 
     @app.post("/api/sessions/blank")
+    @record_operation("blank")
     async def create_blank(body: BlankSessionBody):
         """Open chat without inventing a figure or triggering a render.
 
@@ -1370,6 +1448,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return service.session_payload(session)
 
     @app.post("/api/sessions/from-hic")
+    @record_operation("new_figure")
     async def create_from_hic(body: FromHicBody):
         try:
             reference = service.references._build(body.reference_build).to_dict()
@@ -1482,6 +1561,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         }
 
     @app.post("/api/sessions/{session_id}/parameters")
+    @record_operation("ui_parameter")
     async def update_session_parameter(session_id: str, body: ParameterUpdateBody):
         """Safely update one catalogued parameter and optionally re-render."""
         session = _session_or_404(service, session_id)
@@ -1527,6 +1607,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         }
 
     @app.post("/api/sessions/{session_id}/patch")
+    @record_operation("ui_patch")
     async def apply_patch(session_id: str, body: PatchBody):
         session = _session_or_404(service, session_id)
         patch = _augment_compartment_patch(body.patch, session.current_spec, service.inspector)
@@ -1549,6 +1630,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return {**service.session_payload(session), "revision": revision.to_dict(), "job": job}
 
     @app.post("/api/sessions/{session_id}/workflow")
+    @record_operation("workflow")
     async def run_workflow(session_id: str, body: WorkflowBody):
         """Run an explicitly selected catalogue workflow without exposing an
         implementation prompt in the conversation UI."""
@@ -1706,6 +1788,8 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
 
     async def create_in_chat(session, body, fallback):
         """Use the same input contracts and preview builder as the data panel."""
+        if current_turn() is not None:
+            current_turn()["operation_kind"] = "new_figure"
         selection = body.dataset_selection
         english = body.language == "en"
         sid = session.session_id
@@ -1837,6 +1921,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return answer(IntentResult("workflow", summary, requires_confirmation=True, planner=route))
 
     @app.post("/api/sessions/{session_id}/chat")
+    @record_operation("chat_edit")
     async def chat(session_id: str, body: ChatBody):
         session = _session_or_404(service, session_id)
         if _pairing_confirmation_text(body.message):
@@ -2243,6 +2328,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return payload
 
     @app.post("/api/sessions/{session_id}/undo")
+    @record_operation("undo")
     async def undo(session_id: str):
         session = _session_or_404(service, session_id)
         try:
@@ -2254,6 +2340,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return history_payload(session)
 
     @app.post("/api/sessions/{session_id}/redo")
+    @record_operation("redo")
     async def redo(session_id: str):
         session = _session_or_404(service, session_id)
         try:
@@ -2265,6 +2352,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return history_payload(session)
 
     @app.post("/api/sessions/{session_id}/restore/{version_id}")
+    @record_operation("restore")
     async def restore(session_id: str, version_id: str):
         session = _session_or_404(service, session_id)
         try:
@@ -2276,6 +2364,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return history_payload(session)
 
     @app.post("/api/sessions/{session_id}/render")
+    @record_operation("render")
     async def render(session_id: str):
         job = service.submit_render(_session_or_404(service, session_id))
         return job.to_dict()
@@ -2294,6 +2383,7 @@ def create_app(project_root: Optional[str] = None, runtime_root: Optional[str] =
         return payload
 
     @app.post("/api/jobs/{job_id}/cancel")
+    @record_operation("cancel")
     async def cancel_job(job_id: str):
         try:
             job = service.jobs.cancel(job_id)
@@ -2414,7 +2504,11 @@ def _scan_dataset_sources(
 
 def _session_or_404(service: WorkspaceService, session_id: str) -> FigureSession:
     try:
-        return service.get(session_id)
+        session = service.get(session_id)
+        state = current_turn()
+        if state is not None and state["version_before"] is None:
+            state.update(version_before=session.current.version_id, version_after=session.current.version_id)
+        return session
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(404, str(exc)) from exc
 
